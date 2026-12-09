@@ -387,7 +387,10 @@ func (r *LocalDockerRunner) Start(ctx context.Context, ownerID, depID, templateI
 		"--security-opt=no-new-privileges",
 		"--pids-limit=16",
 		"--memory=32m",
+		"--memory-swap=32m",
 		"--cpus=0.10",
+		"--log-opt", "max-size=1m",
+		"--log-opt", "max-file=1",
 		r.image(),
 	}
 	if templateID == "heartbeat-worker" {

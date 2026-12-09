@@ -37,6 +37,7 @@ type Config struct {
 	DisableRateLimit            bool
 	SupabaseURL                 string
 	SupabaseAnonKey             string
+	StarterCredits              int64
 }
 
 // Load reads configuration from process environment variables with safe local defaults.
@@ -72,6 +73,7 @@ func Load() Config {
 		DisableRateLimit:           os.Getenv("DISABLE_RATE_LIMIT") == "1",
 		SupabaseURL:                strings.TrimRight(strings.TrimSpace(os.Getenv("SUPABASE_URL")), "/"),
 		SupabaseAnonKey:            strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
+		StarterCredits:             envInt64("STARTER_CREDITS", 0),
 	}
 }
 
@@ -124,6 +126,12 @@ func (c Config) Validate() error {
 	if c.AIRequestCost <= 0 {
 		return errors.New("AI_REQUEST_COST must be > 0")
 	}
+	if c.StarterCredits < 0 || c.StarterCredits > 1000 {
+		return errors.New("STARTER_CREDITS must be between 0 and 1000")
+	}
+	if c.IsProduction() && (len(c.WebhookSecret) < 32 || c.WebhookSecret == "dev-local-webhook-secret") {
+		return errors.New("WEBHOOK_SECRET must be a non-default value of at least 32 bytes in production")
+	}
 	return nil
 }
 
@@ -166,6 +174,20 @@ func (c Config) AllowedHosts() map[string]bool {
 		hosts["localhost"] = true
 	}
 	return hosts
+}
+
+// AllowedAIModels returns the unique, non-empty upstream model IDs clients may request.
+func (c Config) AllowedAIModels() []string {
+	out := make([]string, 0, 1+len(c.AIUpstreamFallbackModels))
+	seen := make(map[string]bool, 1+len(c.AIUpstreamFallbackModels))
+	for _, m := range append([]string{c.AIUpstreamModel}, c.AIUpstreamFallbackModels...) {
+		m = strings.TrimSpace(m)
+		if m != "" && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // HasSumoPodSandbox reports whether SumoPod Managed Payment Sandbox credentials are configured.

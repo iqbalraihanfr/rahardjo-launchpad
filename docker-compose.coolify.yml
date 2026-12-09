@@ -27,6 +27,13 @@ services:
         condition: service_healthy
     mem_limit: 256m
     cpus: 0.5
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
     expose:
       - "8080"
     environment:
@@ -40,7 +47,7 @@ services:
       APP_ORIGIN: "${APP_ORIGIN:-https://launchpad.rahardjo.dev}"
       DATABASE_URL: "postgres://${POSTGRES_USER:-launchpad}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-launchpad}?sslmode=disable"
       WEBHOOK_SECRET: "${WEBHOOK_SECRET:?Set strong WEBHOOK_SECRET in Coolify env}"
-      ALLOW_SANDBOX_SIMULATOR: "${ALLOW_SANDBOX_SIMULATOR:-1}"
+      ALLOW_SANDBOX_SIMULATOR: "${ALLOW_SANDBOX_SIMULATOR:-0}"
       SUMOPOD_PAY_BASE_URL: "${SUMOPOD_PAY_BASE_URL:-https://api-pay-sandbox.sumopod.com/api/v1}"
       SUMOPOD_PAY_API_KEY: "${SUMOPOD_PAY_API_KEY:-}"
       SUMOPOD_PAY_WEBHOOK_SECRET: "${SUMOPOD_PAY_WEBHOOK_SECRET:-}"
@@ -54,6 +61,7 @@ services:
       AI_REQUEST_COST: "${AI_REQUEST_COST:-8}"
       SUPABASE_URL: "${SUPABASE_URL:-}"
       SUPABASE_ANON_KEY: "${SUPABASE_ANON_KEY:-}"
+      STARTER_CREDITS: "${STARTER_CREDITS:-50}"
 
 volumes:
   launchpad_pgdata:

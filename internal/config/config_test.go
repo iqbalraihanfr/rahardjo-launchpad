@@ -118,6 +118,48 @@ func TestConfigValidateRemoteRunnerMatrix(t *testing.T) {
 			},
 		},
 		{
+			name: "prod short webhook secret forbidden",
+			mutate: func(c *Config) {
+				c.WebhookSecret = "too-short-webhook-secret"
+			},
+			wantErr: true,
+		},
+		{
+			name: "prod default dev webhook secret forbidden",
+			mutate: func(c *Config) {
+				c.WebhookSecret = "dev-local-webhook-secret"
+			},
+			wantErr: true,
+		},
+		{
+			name: "dev short webhook secret allowed",
+			mutate: func(c *Config) {
+				c.AppEnv = "development"
+				c.AppOrigin = "http://127.0.0.1:8080"
+				c.WebhookSecret = "dev-local-webhook-secret"
+			},
+		},
+		{
+			name: "starter credits within bounds allowed",
+			mutate: func(c *Config) {
+				c.StarterCredits = 1000
+			},
+		},
+		{
+			name: "negative starter credits forbidden",
+			mutate: func(c *Config) {
+				c.StarterCredits = -1
+			},
+			wantErr: true,
+		},
+		{
+			name: "starter credits above 1000 forbidden",
+			mutate: func(c *Config) {
+				c.StarterCredits = 1001
+			},
+			wantErr: true,
+		},
+		{
 			name: "half configured cf access id without secret forbidden",
 			mutate: func(c *Config) {
 				c.RemoteRunnerURL = "https://runner.rahardjo.dev"
@@ -140,5 +182,33 @@ func TestConfigValidateRemoteRunnerMatrix(t *testing.T) {
 				t.Fatalf("expected valid config, got %v", err)
 			}
 		})
+	}
+}
+
+func TestAllowedAIModelsUniqueNonEmpty(t *testing.T) {
+	c := Config{AIUpstreamModel: "gemini-a", AIUpstreamFallbackModels: []string{"gemini-b", " ", "gemini-a", "gemini-b", "gemini-c"}}
+	got := c.AllowedAIModels()
+	want := []string{"gemini-a", "gemini-b", "gemini-c"}
+	if len(got) != len(want) {
+		t.Fatalf("AllowedAIModels() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("AllowedAIModels() = %v, want %v", got, want)
+		}
+	}
+	if got := (Config{}).AllowedAIModels(); len(got) != 0 {
+		t.Fatalf("expected empty allowlist for empty config, got %v", got)
+	}
+}
+
+func TestLoadStarterCreditsDefaultAndEnv(t *testing.T) {
+	t.Setenv("STARTER_CREDITS", "")
+	if got := Load().StarterCredits; got != 0 {
+		t.Fatalf("expected default STARTER_CREDITS=0, got %d", got)
+	}
+	t.Setenv("STARTER_CREDITS", "50")
+	if got := Load().StarterCredits; got != 50 {
+		t.Fatalf("expected STARTER_CREDITS=50, got %d", got)
 	}
 }

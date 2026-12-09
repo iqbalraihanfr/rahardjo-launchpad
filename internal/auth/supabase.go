@@ -62,7 +62,22 @@ type supabaseClaims struct {
 		Name     string `json:"name"`
 		UserName string `json:"user_name"`
 	} `json:"user_metadata"`
+	AppMetadata appMetadata `json:"app_metadata"`
 	jwt.RegisteredClaims
+}
+
+type appMetadata struct {
+	Provider string `json:"provider"`
+}
+
+// checkGoogleProvider rejects identities explicitly issued by a non-Google provider (e.g. email, github).
+// An empty provider is tolerated because some Supabase tokens omit app_metadata.
+func checkGoogleProvider(provider string) error {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p == "" || p == "google" {
+		return nil
+	}
+	return fmt.Errorf("supabase identity provider %q is not google", p)
 }
 
 // GeneratePKCE produces an RFC 7636 S256 verifier and challenge pair.
@@ -249,6 +264,9 @@ func (c *SupabaseClient) verifyAccessToken(ctx context.Context, accessToken stri
 	if strings.TrimSpace(claims.Subject) == "" {
 		return Identity{}, errors.New("supabase jwt missing subject claim")
 	}
+	if err := checkGoogleProvider(claims.AppMetadata.Provider); err != nil {
+		return Identity{}, err
+	}
 	return Identity{
 		Provider: "supabase_google",
 		Subject:  strings.TrimSpace(claims.Subject),
@@ -270,6 +288,7 @@ func (c *SupabaseClient) parseWithKeyfunc(accessToken string, kf keyfunc.Keyfunc
 		kf.Keyfunc,
 		jwt.WithValidMethods([]string{"ES256", "RS256", "EdDSA"}),
 		jwt.WithIssuer(issuer),
+		jwt.WithAudience("authenticated"),
 		jwt.WithExpirationRequired(),
 		jwt.WithTimeFunc(c.now),
 	)
@@ -374,12 +393,16 @@ func (c *SupabaseClient) fetchVerifiedUser(ctx context.Context, accessToken stri
 			Name     string `json:"name"`
 			UserName string `json:"user_name"`
 		} `json:"user_metadata"`
+		AppMetadata appMetadata `json:"app_metadata"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return Identity{}, fmt.Errorf("decode supabase userinfo: %w", err)
 	}
 	if strings.TrimSpace(out.ID) == "" {
 		return Identity{}, errors.New("supabase userinfo missing id")
+	}
+	if err := checkGoogleProvider(out.AppMetadata.Provider); err != nil {
+		return Identity{}, err
 	}
 	return Identity{
 		Provider: "supabase_google",

@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -440,16 +442,16 @@ func (s *Store) ApplyPaymentWebhook(ctx context.Context, ledgerID, provider, ord
 		SELECT p.id, p.user_id, p.amount, p.status, u.balance
 		FROM payments p
 		JOIN users u ON u.id = p.user_id
-		WHERE p.order_id = $1
+		WHERE p.order_id = $1 AND p.provider = $2
 		FOR UPDATE OF p
-	`, orderID).Scan(&pID, &userID, &pAmount, &status, &curBalance)
+	`, orderID, provider).Scan(&pID, &userID, &pAmount, &status, &curBalance)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, 0, ErrNotFound
 	}
 	if err != nil {
 		return false, 0, err
 	}
-	if amount > 0 && amount != pAmount {
+	if amount <= 0 || amount != pAmount {
 		return false, curBalance, ErrAmountMismatch
 	}
 	if status == "completed" {
@@ -508,6 +510,57 @@ func (s *Store) ApplyPaymentWebhook(ctx context.Context, ledgerID, provider, ord
 		return false, 0, err
 	}
 	return true, newBalance, nil
+}
+
+// GrantStarterCredits idempotently credits a one-time starter grant per user.
+// It returns the resulting balance and whether this call inserted the grant.
+func (s *Store) GrantStarterCredits(ctx context.Context, ledgerID, userID string, amount int64) (int64, bool, error) {
+	if amount <= 0 {
+		var bal int64
+		err := s.pool.QueryRow(ctx, `SELECT balance FROM users WHERE id = $1`, userID).Scan(&bal)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, ErrNotFound
+		}
+		return bal, false, err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return 0, false, err
+	}
+	defer tx.Rollback(ctx)
+
+	var bal int64
+	err = tx.QueryRow(ctx, `SELECT balance FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&bal)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, ErrNotFound
+	}
+	if err != nil {
+		return 0, false, err
+	}
+
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO ledger_entries (id, user_id, kind, delta, balance_after, ref_id, metadata)
+		VALUES ($1, $2, 'starter_grant', $3, $4, $2, $5)
+		ON CONFLICT (ref_id) WHERE kind = 'starter_grant' DO NOTHING
+	`, ledgerID, userID, amount, bal+amount, marshalMeta(map[string]any{"source": "starter_credits"}))
+	if err != nil {
+		return 0, false, err
+	}
+	if tag.RowsAffected() == 0 {
+		if err := tx.Commit(ctx); err != nil {
+			return 0, false, err
+		}
+		return bal, false, nil
+	}
+	if err := tx.QueryRow(ctx, `
+		UPDATE users SET balance = balance + $1 WHERE id = $2 RETURNING balance
+	`, amount, userID).Scan(&bal); err != nil {
+		return 0, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, false, err
+	}
+	return bal, true, nil
 }
 
 // ReserveCredits atomically debits credits (and optional API key spend limit) and appends a ledger entry.
@@ -775,6 +828,55 @@ func (s *Store) RefundAIUsage(ctx context.Context, usageID, refundLedgerID, user
 		return 0, err
 	}
 	return newBalance, nil
+}
+
+// SweepStaleReservedAIUsage refunds ai_usage rows stuck in 'reserved' (e.g. after a crash mid-call).
+// RefundAIUsage claims each row, so concurrent sweeps or late settles cannot double-credit.
+func (s *Store) SweepStaleReservedAIUsage(ctx context.Context, olderThan time.Duration) (int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, COALESCE(api_key_id, ''), reserved_credits
+		FROM ai_usage
+		WHERE status = 'reserved' AND created_at < NOW() - make_interval(secs => $1)
+		ORDER BY created_at
+		LIMIT 100
+	`, olderThan.Seconds())
+	if err != nil {
+		return 0, err
+	}
+	type staleUsage struct {
+		id, userID, apiKeyID string
+		reserved             int64
+	}
+	var stale []staleUsage
+	for rows.Next() {
+		var u staleUsage
+		if err := rows.Scan(&u.id, &u.userID, &u.apiKeyID, &u.reserved); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		stale = append(stale, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	swept := 0
+	for _, u := range stale {
+		if _, err := s.RefundAIUsage(ctx, u.id, newLedgerID(), u.userID, u.apiKeyID, u.reserved, "stale_reservation"); err != nil {
+			return swept, err
+		}
+		swept++
+	}
+	return swept, nil
+}
+
+func newLedgerID() string {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return "ldg_" + hex.EncodeToString(b)
 }
 
 // CreateDeploymentAtomically enforces max 3 active pods per user, debits cost, and persists initial row.

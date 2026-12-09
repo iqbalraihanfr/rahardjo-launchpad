@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// maxRateBuckets caps tracked keys so a spoofed-IP flood cannot exhaust memory on a 256m container.
+const maxRateBuckets = 10000
+
 type rateBucket struct {
 	count int
 	reset time.Time
@@ -47,6 +50,16 @@ func (l *RateLimiter) Allow(key string, now time.Time) bool {
 	}
 
 	b, ok := l.buckets[key]
+	if !ok && len(l.buckets) >= maxRateBuckets {
+		for k, eb := range l.buckets {
+			if now.After(eb.reset) {
+				delete(l.buckets, k)
+			}
+		}
+		if len(l.buckets) >= maxRateBuckets {
+			return false
+		}
+	}
 	if !ok || now.After(b.reset) {
 		l.buckets[key] = rateBucket{count: 1, reset: now.Add(l.window)}
 		return true
@@ -59,15 +72,32 @@ func (l *RateLimiter) Allow(key string, now time.Time) bool {
 	return true
 }
 
+// clientIP resolves the caller IP without trusting the spoofable leftmost X-Forwarded-For entry.
+// Precedence: CF-Connecting-IP, X-Real-IP, rightmost public X-Forwarded-For hop, RemoteAddr.
 func clientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		first := strings.TrimSpace(strings.Split(xff, ",")[0])
-		if first != "" {
-			return first
+	for _, h := range []string{"CF-Connecting-IP", "X-Real-IP"} {
+		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get(h))); ip != nil {
+			return ip.String()
 		}
 	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
+	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+		parts := strings.Split(strings.Join(xff, ","), ",")
+		var fallback net.IP
+		for i := len(parts) - 1; i >= 0; i-- {
+			ip := net.ParseIP(strings.TrimSpace(parts[i]))
+			if ip == nil {
+				continue
+			}
+			if fallback == nil {
+				fallback = ip
+			}
+			if !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
+				return ip.String()
+			}
+		}
+		if fallback != nil {
+			return fallback.String()
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil && host != "" {

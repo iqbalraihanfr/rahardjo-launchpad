@@ -230,13 +230,25 @@ func (o *OpenAIUpstream) markHealthy(model string) {
 	o.mu.Unlock()
 }
 
+// maxCooldownEntries bounds the cooldown map so arbitrary model names cannot grow it without limit.
+const maxCooldownEntries = 64
+
 func (o *OpenAIUpstream) markCooldown(model string) {
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	if o.cooldownUntil == nil {
 		o.cooldownUntil = make(map[string]time.Time)
 	}
-	o.cooldownUntil[model] = o.now().Add(o.cooldown())
-	o.mu.Unlock()
+	now := o.now()
+	for m, until := range o.cooldownUntil {
+		if !now.Before(until) {
+			delete(o.cooldownUntil, m)
+		}
+	}
+	if _, exists := o.cooldownUntil[model]; !exists && len(o.cooldownUntil) >= maxCooldownEntries {
+		return
+	}
+	o.cooldownUntil[model] = now.Add(o.cooldown())
 }
 
 func isRetryableStatus(statusCode int) bool {

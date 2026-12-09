@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -292,5 +293,27 @@ func TestCalculateTokenCredits(t *testing.T) {
 	// Clamped to maxReserve=8 even for large token totals.
 	if got := CalculateTokenCredits("gemini-4-hydrogen", UsageInfo{PromptTokens: 2000, CompletionTokens: 2000}, 8); got != 8 {
 		t.Fatalf("expected clamped maxReserve=8, got %d", got)
+	}
+}
+
+func TestMarkCooldownPrunesExpiredAndCapsEntries(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	o := &OpenAIUpstream{CooldownDuration: time.Minute, Now: func() time.Time { return now }}
+	for i := 0; i < maxCooldownEntries+50; i++ {
+		o.markCooldown(fmt.Sprintf("model-%d", i))
+	}
+	if got := len(o.cooldownUntil); got != maxCooldownEntries {
+		t.Fatalf("expected cooldown map capped at %d, got %d", maxCooldownEntries, got)
+	}
+	// Re-marking an existing entry at capacity still refreshes it.
+	o.markCooldown("model-0")
+	if _, ok := o.cooldownUntil["model-0"]; !ok {
+		t.Fatalf("expected existing model-0 entry to remain tracked")
+	}
+	// After cooldown expiry, the next mark prunes stale entries.
+	now = now.Add(2 * time.Minute)
+	o.markCooldown("fresh-model")
+	if got := len(o.cooldownUntil); got != 1 {
+		t.Fatalf("expected expired cooldowns pruned leaving 1 entry, got %d", got)
 	}
 }

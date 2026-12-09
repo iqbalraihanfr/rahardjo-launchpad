@@ -69,7 +69,7 @@ func setupTestEnvWithRunner(t *testing.T, up ai.Upstream, podRunner runner.Runne
 		AppEnv:                  "development",
 		AppOrigin:               "http://127.0.0.1:8080",
 		DatabaseURL:             testDSN(),
-		WebhookSecret:           "test-local-webhook-secret",
+		WebhookSecret:           "test-local-webhook-secret-0123456789abcdef",
 		AllowSandboxSimulator:   true,
 		SumoPodPayWebhookSecret: "whsec_" + base64.StdEncoding.EncodeToString([]byte("sumopod-test-webhook-secret-32b!")),
 		AIUpstreamModel:         "gpt-4o-mini",
@@ -129,6 +129,7 @@ func TestFailClosedProdDockerGuard(t *testing.T) {
 		AppEnv:        "production",
 		AppOrigin:     "https://launchpad.rahardjo.dev",
 		DatabaseURL:   "postgres://u:p@postgres:5432/launchpad?sslmode=disable",
+		WebhookSecret: "prod-webhook-secret-0123456789abcdef",
 		LocalDocker:   true,
 		AIRequestCost: 8,
 	}
@@ -274,8 +275,12 @@ func TestWebhookSignatureAnd16ParallelIdempotency(t *testing.T) {
 	}
 
 	// Test SumoPod Svix signature endpoint (/api/webhooks/sumopod).
-	topup2 := decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/topups", `{"amount":50}`, cookies, nil), http.StatusCreated)
-	orderID2 := topup2["orderId"].(string)
+	orderID2 := "ORD-SVIX-2"
+	if _, err := st.CreatePayment(context.Background(), store.Payment{
+		ID: "pay_svix_2", UserID: userID, Provider: "sumopod", OrderID: orderID2, Amount: 50, Status: "pending",
+	}); err != nil {
+		t.Fatalf("seed sumopod payment: %v", err)
+	}
 	svixBody := fmt.Sprintf(`{"event":"payment.completed","data":{"order_id":%q,"id":"sp_tx_2","amount":50}}`, orderID2)
 	svixID := "msg_svix_001"
 	svixSig, err := payment.SignSvixSignature(cfg.SumoPodPayWebhookSecret, svixID, ts, []byte(svixBody))
@@ -575,7 +580,7 @@ func TestGeminiHydrogenAliasReasoningAndSimRefund(t *testing.T) {
 		APIKey:                 "test-google-key",
 		DefaultReasoningEffort: "low",
 	}
-	_, _, h, _ := setupTestEnv(t, liveUp, func(c *config.Config) {
+	gemStore, _, h, _ := setupTestEnv(t, liveUp, func(c *config.Config) {
 		c.AIUpstreamURL = "https://generativelanguage.googleapis.com/v1beta/openai"
 		c.AIUpstreamKey = "test-google-key"
 		c.AIUpstreamModel = "gemini-4-hydrogen"
@@ -587,9 +592,13 @@ func TestGeminiHydrogenAliasReasoningAndSimRefund(t *testing.T) {
 	apiKey := regData["apiKey"].(string)
 	cookies := reg.Result().Cookies()
 
-	// Create top-up & settle via whtok_ webhook token.
-	topup := decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/topups", `{"amount":100}`, cookies, nil), http.StatusCreated)
-	orderID := topup["orderId"].(string)
+	// Seed a SumoPod order & settle via whtok_ webhook token.
+	orderID := "ORD-GEM-WHTOK-1"
+	if _, err := gemStore.CreatePayment(context.Background(), store.Payment{
+		ID: "pay_gem_1", UserID: regData["user"].(map[string]any)["id"].(string), Provider: "sumopod", OrderID: orderID, Amount: 100, Status: "pending",
+	}); err != nil {
+		t.Fatalf("seed sumopod payment: %v", err)
+	}
 	whBody := fmt.Sprintf(`{"event":"payment.completed","payment_id":"pay_whtok_1","order_id":%q,"amount":100}`, orderID)
 	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/webhooks/sumopod", whBody, nil, map[string]string{
 		"X-Webhook-Token": "wrong",
@@ -618,9 +627,15 @@ func TestGeminiHydrogenAliasReasoningAndSimRefund(t *testing.T) {
 		t.Fatalf("unexpected token billing headers: %v", r1.Header())
 	}
 
-	// Explicit reasoning_effort "xhigh" is preserved.
+	// reasoning_effort outside the allowlist is rejected before reserving credits.
 	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
 		`{"model":"gemini-4-hydrogen","reasoning_effort":"xhigh","messages":[{"role":"user","content":"ping2"}]}`, nil, map[string]string{
+			"Authorization": "Bearer " + apiKey,
+		}), http.StatusBadRequest)
+
+	// Explicit allowlisted reasoning_effort "high" is preserved.
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
+		`{"model":"gemini-4-hydrogen","reasoning_effort":"high","messages":[{"role":"user","content":"ping2"}]}`, nil, map[string]string{
 			"Authorization": "Bearer " + apiKey,
 		}), http.StatusOK)
 
@@ -630,7 +645,7 @@ func TestGeminiHydrogenAliasReasoningAndSimRefund(t *testing.T) {
 	if seenBodies[0]["model"] != "gemini-4-hydrogen" || seenBodies[0]["reasoning_effort"] != "low" {
 		t.Fatalf("unexpected req 0 forwarded payload: %v", seenBodies[0])
 	}
-	if seenBodies[1]["reasoning_effort"] != "xhigh" {
+	if seenBodies[1]["reasoning_effort"] != "high" {
 		t.Fatalf("expected explicit reasoning_effort preserved, got %v", seenBodies[1])
 	}
 
@@ -881,6 +896,10 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 			now := time.Now()
 			claims := jwt.MapClaims{
 				"iss":   sbURL + "/auth/v1",
+				"aud":   "authenticated",
+				"app_metadata": map[string]any{
+					"provider": "google",
+				},
 				"sub":   "google-sub-uuid-777",
 				"email": "Iqbal.SumoPod@Example.com",
 				"exp":   now.Add(5 * time.Minute).Unix(),
@@ -904,6 +923,7 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 	_ = h
 	cfg.SupabaseURL = sb.URL
 	cfg.SupabaseAnonKey = "sb_publishable_test"
+	cfg.StarterCredits = 50
 	oauthSrv := server.New(cfg, st, runner.NewSimulated(), &ai.MockUpstream{AllowSimulatedFailure: true})
 	t.Cleanup(oauthSrv.Close)
 	oauthSrv.SetSupabaseAuthClient(&auth.SupabaseClient{
@@ -944,7 +964,7 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 
 	// Missing PKCE cookie fails closed with authError redirect
 	badCB := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/callback?code=google-code-ok", "", nil, nil)
-	if badCB.Code != http.StatusSeeOther || !strings.Contains(badCB.Header().Get("Location"), "authError=") {
+	if badCB.Code != http.StatusSeeOther || badCB.Header().Get("Location") != "/?authError=pkce_invalid" {
 		t.Fatalf("expected failed callback redirect without PKCE cookie, got code=%d loc=%q", badCB.Code, badCB.Header().Get("Location"))
 	}
 
@@ -968,6 +988,19 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 	if u1["username"] != "iqbal-sumopod" || u1["authProvider"] != "supabase_google" {
 		t.Fatalf("unexpected OAuth user: %+v", u1)
 	}
+	if u1["balance"] != float64(50) {
+		t.Fatalf("expected OAuth signup starter credits 50, got %v", u1["balance"])
+	}
+
+	// OAuth-only accounts cannot log in with a password (no bcrypt hash) and always get 401.
+	decodeMap(t, doReq(oh, http.MethodPost, "http://127.0.0.1:8080/api/login",
+		`{"username":"iqbal-sumopod","password":"!oauth-only!"}`, nil, nil), http.StatusUnauthorized)
+
+	// Provider error param maps to a fixed authError code.
+	deniedCB := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/callback?error=access_denied", "", []*http.Cookie{pkceCookie}, nil)
+	if deniedCB.Header().Get("Location") != "/?authError=google_denied" {
+		t.Fatalf("expected google_denied authError, got %q", deniedCB.Header().Get("Location"))
+	}
 
 	// Second Google login with same subject reuses the same account without duplicating identities.
 	start2 := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/start", "", nil, nil)
@@ -989,6 +1022,14 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM users WHERE id = $1`, firstUserID).Scan(&usersCount); err != nil || usersCount != 1 {
 		t.Fatalf("expected existing user reuse, got count=%d err=%v", usersCount, err)
 	}
+	// Starter credits are granted exactly once across repeated Google logins.
+	var grants int
+	if err := pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM ledger_entries WHERE user_id = $1 AND kind = 'starter_grant'`, firstUserID).Scan(&grants); err != nil || grants != 1 {
+		t.Fatalf("expected exactly 1 starter_grant ledger row, got %d err=%v", grants, err)
+	}
+	if again, _ := st.GetUserByID(context.Background(), firstUserID); again.Balance != 50 {
+		t.Fatalf("expected balance to stay 50 after second login, got %d", again.Balance)
+	}
 
 	// When Google provider is disabled in Supabase /auth/v1/settings (after cache expiry),
 	// /healthz exposes googleAuth=false and /api/auth/google/start redirects cleanly to authError.
@@ -1005,7 +1046,7 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 		t.Fatalf("expected googleAuth=false when provider disabled in Supabase, got %+v", healthOff)
 	}
 	startOff := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/start", "", nil, nil)
-	if startOff.Code != http.StatusSeeOther || !strings.Contains(startOff.Header().Get("Location"), "authError=") {
+	if startOff.Code != http.StatusSeeOther || startOff.Header().Get("Location") != "/?authError=google_disabled" {
 		t.Fatalf("expected 303 redirect with authError when Google disabled, got code=%d loc=%q", startOff.Code, startOff.Header().Get("Location"))
 	}
 }
@@ -1338,5 +1379,397 @@ func TestRemoteRunnerServerHolesH1ThroughH9(t *testing.T) {
 	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/projects/"+startingID+"/stop", `{}`, cookies, nil), http.StatusConflict)
 	if _, err := st.FinalizeDeploymentStart(context.Background(), userID, doubleID, "launchpad-"+doubleID, "running", 100, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected FinalizeDeploymentStart to fail closed when status != starting (H-B), got %v", err)
+	}
+}
+
+
+func registerAndFund(t *testing.T, h http.Handler, username string, amount int64) (string, string, []*http.Cookie) {
+	t.Helper()
+	reg := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/register", fmt.Sprintf(`{"username":%q,"password":"strongpassword1"}`, username), nil, nil)
+	regData := decodeMap(t, reg, http.StatusCreated)
+	cookies := reg.Result().Cookies()
+	if amount > 0 {
+		topup := decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/topups", fmt.Sprintf(`{"amount":%d}`, amount), cookies, nil), http.StatusCreated)
+		decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/sandbox/confirm",
+			fmt.Sprintf(`{"orderId":%q}`, topup["orderId"].(string)), cookies, nil), http.StatusOK)
+	}
+	return regData["user"].(map[string]any)["id"].(string), regData["apiKey"].(string), cookies
+}
+
+func TestStarterCreditsRegisterIdempotentAndExposed(t *testing.T) {
+	st, _, h, pool := setupTestEnv(t, nil, func(c *config.Config) { c.StarterCredits = 50 })
+	ctx := context.Background()
+
+	reg := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/register", `{"username":"starter","password":"strongpassword1"}`, nil, nil)
+	regData := decodeMap(t, reg, http.StatusCreated)
+	user := regData["user"].(map[string]any)
+	userID := user["id"].(string)
+	if user["balance"] != float64(50) {
+		t.Fatalf("expected register response balance 50, got %v", user["balance"])
+	}
+
+	health := decodeMap(t, doReq(h, http.MethodGet, "http://127.0.0.1:8080/healthz", "", nil, nil), http.StatusOK)
+	if health["starterCredits"] != float64(50) {
+		t.Fatalf("expected /healthz starterCredits=50, got %v", health["starterCredits"])
+	}
+	dash := decodeMap(t, doReq(h, http.MethodGet, "http://127.0.0.1:8080/api/dashboard", "", reg.Result().Cookies(), nil), http.StatusOK)
+	if dash["config"].(map[string]any)["starterCredits"] != float64(50) {
+		t.Fatalf("expected dashboard config starterCredits=50, got %v", dash["config"])
+	}
+
+	// Repeated grants are no-ops.
+	bal, inserted, err := st.GrantStarterCredits(ctx, "ldg_starter_dup", userID, 50)
+	if err != nil || inserted || bal != 50 {
+		t.Fatalf("expected duplicate grant no-op (50,false), got (%d,%v,%v)", bal, inserted, err)
+	}
+	// amount <= 0 returns the current balance without granting.
+	bal, inserted, err = st.GrantStarterCredits(ctx, "ldg_starter_zero", userID, 0)
+	if err != nil || inserted || bal != 50 {
+		t.Fatalf("expected zero grant no-op (50,false), got (%d,%v,%v)", bal, inserted, err)
+	}
+
+	// 16 concurrent grants for a fresh user insert exactly once.
+	fresh, err := st.CreateUser(ctx, "usr_starter_fresh", "starter-fresh", "$2a$10$placeholderplaceholderplaceholderplaceholde")
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	var wg sync.WaitGroup
+	var insertedCount atomic.Int32
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, ok, err := st.GrantStarterCredits(ctx, fmt.Sprintf("ldg_starter_par_%02d", i), fresh.ID, 50)
+			if err != nil {
+				t.Errorf("parallel grant %d: %v", i, err)
+			}
+			if ok {
+				insertedCount.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if insertedCount.Load() != 1 {
+		t.Fatalf("expected exactly 1 inserted starter grant, got %d", insertedCount.Load())
+	}
+	for _, id := range []string{userID, fresh.ID} {
+		u, _ := st.GetUserByID(ctx, id)
+		sum, _ := st.SumLedger(ctx, id)
+		var grants int
+		_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM ledger_entries WHERE user_id = $1 AND kind = 'starter_grant'`, id).Scan(&grants)
+		if u.Balance != 50 || sum != 50 || grants != 1 {
+			t.Fatalf("user %s: expected balance=ledgerSum=50 with 1 grant, got balance=%d sum=%d grants=%d", id, u.Balance, sum, grants)
+		}
+	}
+
+	// Default STARTER_CREDITS=0 grants nothing.
+	_, _, h0, _ := setupTestEnv(t, nil)
+	zero := decodeMap(t, doReq(h0, http.MethodPost, "http://127.0.0.1:8080/api/register", `{"username":"nostarter","password":"strongpassword1"}`, nil, nil), http.StatusCreated)
+	if zero["user"].(map[string]any)["balance"] != float64(0) {
+		t.Fatalf("expected no starter credits by default, got %v", zero["user"])
+	}
+}
+
+func TestWebhookCrossProviderAmountAndEventGuards(t *testing.T) {
+	st, cfg, h, _ := setupTestEnv(t, nil)
+	ctx := context.Background()
+	userID, _, cookies := registerAndFund(t, h, "whguard", 0)
+
+	topup := decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/topups", `{"amount":100}`, cookies, nil), http.StatusCreated)
+	sandboxOrder := topup["orderId"].(string)
+	if _, err := st.CreatePayment(ctx, store.Payment{ID: "pay_guard_sp", UserID: userID, Provider: "sumopod", OrderID: "ORD-GUARD-SP", Amount: 200, Status: "pending"}); err != nil {
+		t.Fatalf("seed sumopod payment: %v", err)
+	}
+
+	sandboxWH := func(body string) *httptest.ResponseRecorder {
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		return doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/webhooks/sandbox", body, nil, map[string]string{
+			"X-Launchpad-Timestamp": ts,
+			"X-Launchpad-Signature": payment.SignLocalHMAC(cfg.WebhookSecret, ts, []byte(body)),
+		})
+	}
+	svixWH := func(id, body string) *httptest.ResponseRecorder {
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		sig, err := payment.SignSvixSignature(cfg.SumoPodPayWebhookSecret, id, ts, []byte(body))
+		if err != nil {
+			t.Fatalf("sign svix: %v", err)
+		}
+		return doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/webhooks/sumopod", body, nil, map[string]string{
+			"svix-id": id, "svix-timestamp": ts, "svix-signature": sig,
+		})
+	}
+
+	// Cross-provider confusion: each signer can only settle its own provider's orders.
+	decodeMap(t, sandboxWH(`{"event_id":"evt-x1","order_id":"ORD-GUARD-SP","amount":200,"status":"completed"}`), http.StatusNotFound)
+	decodeMap(t, svixWH("msg_x2", fmt.Sprintf(`{"event":"payment.completed","data":{"order_id":%q,"amount":100}}`, sandboxOrder)), http.StatusNotFound)
+
+	// Missing, zero, negative, or mismatched amounts never settle.
+	for i, amt := range []string{``, `"amount":0,`, `"amount":-100,`, `"amount":99,`} {
+		body := fmt.Sprintf(`{"event_id":"evt-amt-%d","order_id":%q,%s"status":"completed"}`, i, sandboxOrder, amt)
+		decodeMap(t, sandboxWH(body), http.StatusConflict)
+	}
+	decodeMap(t, svixWH("msg_amt0", `{"event":"payment.completed","data":{"order_id":"ORD-GUARD-SP"}}`), http.StatusConflict)
+
+	// Empty or non-completed status/event fails closed as ignored.
+	for _, status := range []string{``, `"status":"",`, `"status":"pending",`} {
+		body := fmt.Sprintf(`{"event_id":"evt-st","order_id":%q,"amount":100,%s"provider_tx_id":"tx"}`, sandboxOrder, status)
+		m := decodeMap(t, sandboxWH(body), http.StatusOK)
+		if m["ignored"] != true {
+			t.Fatalf("expected ignored for status payload %s, got %v", body, m)
+		}
+	}
+	m := decodeMap(t, svixWH("msg_noevent", `{"data":{"order_id":"ORD-GUARD-SP","amount":200}}`), http.StatusOK)
+	if m["ignored"] != true {
+		t.Fatalf("expected event-less SumoPod webhook to be ignored, got %v", m)
+	}
+
+	if u, _ := st.GetUserByID(ctx, userID); u.Balance != 0 {
+		t.Fatalf("expected no credits applied by rejected webhooks, got balance %d", u.Balance)
+	}
+
+	// Store-level guard: provider mismatch is ErrNotFound, non-positive amount is ErrAmountMismatch.
+	if _, _, err := st.ApplyPaymentWebhook(ctx, "ldg_g1", "sandbox", "ORD-GUARD-SP", "evt-g1", "", 200, nil); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for provider mismatch, got %v", err)
+	}
+	if _, _, err := st.ApplyPaymentWebhook(ctx, "ldg_g2", "sumopod", "ORD-GUARD-SP", "evt-g2", "", 0, nil); !errors.Is(err, store.ErrAmountMismatch) {
+		t.Fatalf("expected ErrAmountMismatch for zero amount, got %v", err)
+	}
+
+	// Correct provider + matching amount + completed status settles.
+	ok := decodeMap(t, sandboxWH(fmt.Sprintf(`{"event_id":"evt-ok","order_id":%q,"amount":100,"status":"COMPLETED"}`, sandboxOrder)), http.StatusOK)
+	if ok["applied"] != true || ok["balance"] != float64(100) {
+		t.Fatalf("expected valid sandbox webhook to apply 100, got %v", ok)
+	}
+}
+
+type recordingUpstream struct {
+	mu   sync.Mutex
+	reqs []ai.ChatRequest
+	err  error
+}
+
+func (*recordingUpstream) Name() string { return "recording-mock" }
+func (u *recordingUpstream) ChatCompletion(_ context.Context, req ai.ChatRequest) (ai.ChatResponse, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.reqs = append(u.reqs, req)
+	if u.err != nil {
+		return ai.ChatResponse{}, u.err
+	}
+	return ai.ChatResponse{
+		Model:   req.Model,
+		Choices: []ai.ChatChoice{{Index: 0, Message: ai.ChatMessage{Role: "assistant", Content: "ok"}}},
+		Usage:   ai.UsageInfo{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2},
+	}, nil
+}
+
+func (u *recordingUpstream) last() ai.ChatRequest {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.reqs[len(u.reqs)-1]
+}
+
+func TestAIModelAllowlistAndParamClamping(t *testing.T) {
+	up := &recordingUpstream{}
+	st, _, h, _ := setupTestEnv(t, up, func(c *config.Config) {
+		c.AIUpstreamModel = "primary-model"
+		c.AIUpstreamFallbackModels = []string{"fallback-model"}
+	})
+	userID, apiKey, _ := registerAndFund(t, h, "allowlist", 100)
+	call := func(body string, want int) map[string]any {
+		t.Helper()
+		return decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions", body, nil, map[string]string{
+			"Authorization": "Bearer " + apiKey,
+		}), want)
+	}
+
+	for _, bad := range []string{
+		`{"model":"gpt-4o","messages":[{"role":"user","content":"x"}]}`,
+		`{"model":"primary-model","temperature":2.5,"messages":[{"role":"user","content":"x"}]}`,
+		`{"model":"primary-model","temperature":-0.1,"messages":[{"role":"user","content":"x"}]}`,
+		`{"model":"primary-model","reasoning_effort":"maximum","messages":[{"role":"user","content":"x"}]}`,
+	} {
+		call(bad, http.StatusBadRequest)
+	}
+	if res := call(`{"model":"evil/model","messages":[{"role":"user","content":"x"}]}`, http.StatusBadRequest); res["error"].(map[string]any)["message"] != "Unsupported model" {
+		t.Fatalf("expected Unsupported model error, got %v", res)
+	}
+	if u, _ := st.GetUserByID(context.Background(), userID); u.Balance != 100 || len(up.reqs) != 0 {
+		t.Fatalf("rejected requests must not reserve credits or reach upstream: balance=%d upstreamCalls=%d", u.Balance, len(up.reqs))
+	}
+
+	for _, alias := range []string{"", "default", "gpt-4o-mini", "GPT-4o-Mini"} {
+		call(fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"x"}]}`, alias), http.StatusOK)
+		if got := up.last().Model; got != "primary-model" {
+			t.Fatalf("alias %q should map to primary-model, got %q", alias, got)
+		}
+	}
+	call(`{"model":"fallback-model","messages":[{"role":"user","content":"x"}]}`, http.StatusOK)
+	if up.last().Model != "fallback-model" {
+		t.Fatalf("expected allowlisted fallback model forwarded, got %q", up.last().Model)
+	}
+
+	call(`{"model":"primary-model","max_tokens":999999,"max_completion_tokens":-5,"temperature":1.5,"reasoning_effort":"HIGH","messages":[{"role":"user","content":"x"}]}`, http.StatusOK)
+	got := up.last()
+	if got.MaxTokens != 1024 || got.MaxCompletionTokens != 0 || got.Temperature == nil || *got.Temperature != 1.5 || got.ReasoningEffort != "high" {
+		t.Fatalf("unexpected clamped request: %+v", got)
+	}
+}
+
+func TestAIRefundMetadataSanitizedAndReasons(t *testing.T) {
+	up := &recordingUpstream{err: errors.New("upstream 500 from https://internal.example/v1?key=SECRET-LEAK")}
+	st, _, h, _ := setupTestEnv(t, up)
+	userID, apiKey, cookies := registerAndFund(t, h, "refundmeta", 100)
+
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
+		`{"messages":[{"role":"user","content":"x"}]}`, nil, map[string]string{"Authorization": "Bearer " + apiKey}), http.StatusBadGateway)
+	up.err = fmt.Errorf("wrapped: %w", context.DeadlineExceeded)
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
+		`{"messages":[{"role":"user","content":"x"}]}`, nil, map[string]string{"Authorization": "Bearer " + apiKey}), http.StatusBadGateway)
+	sim := decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/ai",
+		`{"prompt":"x","simulateError":true}`, cookies, nil), http.StatusBadGateway)
+	if sim["refunded"] != true || sim["balance"] != float64(100) {
+		t.Fatalf("expected simulated outage refunded=true balance=100, got %v", sim)
+	}
+
+	entries, err := st.ListLedger(context.Background(), userID, 30)
+	if err != nil {
+		t.Fatalf("list ledger: %v", err)
+	}
+	var reasons []string
+	for _, e := range entries {
+		if strings.Contains(string(e.Metadata), "SECRET-LEAK") || strings.Contains(string(e.Metadata), "internal.example") {
+			t.Fatalf("raw upstream error leaked into ledger metadata: %s", e.Metadata)
+		}
+		if e.Kind == "ai_refund" {
+			var meta map[string]string
+			_ = json.Unmarshal(e.Metadata, &meta)
+			reasons = append(reasons, meta["reason"])
+		}
+	}
+	want := map[string]bool{"upstream_error": true, "upstream_timeout": true, "simulated_outage": true}
+	if len(reasons) != 3 {
+		t.Fatalf("expected 3 ai_refund entries, got %v", reasons)
+	}
+	for _, r := range reasons {
+		if !want[r] {
+			t.Fatalf("unexpected refund reason %q (all: %v)", r, reasons)
+		}
+		delete(want, r)
+	}
+}
+
+func TestSweepStaleReservedAIUsage(t *testing.T) {
+	st, _, h, pool := setupTestEnv(t, nil)
+	ctx := context.Background()
+	userID, _, _ := registerAndFund(t, h, "sweeper", 100)
+
+	if _, err := st.ReserveAIUsage(ctx, "aiu_stale_1", "ldg_stale_r1", userID, "", "gpt-4o-mini", "mock", 8); err != nil {
+		t.Fatalf("reserve stale: %v", err)
+	}
+	if _, err := st.ReserveAIUsage(ctx, "aiu_fresh_1", "ldg_fresh_r1", userID, "", "gpt-4o-mini", "mock", 8); err != nil {
+		t.Fatalf("reserve fresh: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE ai_usage SET created_at = NOW() - INTERVAL '20 minutes' WHERE id = 'aiu_stale_1'`); err != nil {
+		t.Fatalf("backdate usage: %v", err)
+	}
+
+	n, err := st.SweepStaleReservedAIUsage(ctx, 10*time.Minute)
+	if err != nil || n != 1 {
+		t.Fatalf("expected 1 stale reservation swept, got n=%d err=%v", n, err)
+	}
+	if n2, err := st.SweepStaleReservedAIUsage(ctx, 10*time.Minute); err != nil || n2 != 0 {
+		t.Fatalf("expected second sweep to be a no-op, got n=%d err=%v", n2, err)
+	}
+
+	var staleStatus, freshStatus string
+	_ = pool.QueryRow(ctx, `SELECT status FROM ai_usage WHERE id = 'aiu_stale_1'`).Scan(&staleStatus)
+	_ = pool.QueryRow(ctx, `SELECT status FROM ai_usage WHERE id = 'aiu_fresh_1'`).Scan(&freshStatus)
+	if staleStatus != "refunded" || freshStatus != "reserved" {
+		t.Fatalf("unexpected statuses stale=%q fresh=%q", staleStatus, freshStatus)
+	}
+	u, _ := st.GetUserByID(ctx, userID)
+	sum, _ := st.SumLedger(ctx, userID)
+	if u.Balance != 92 || sum != 92 {
+		t.Fatalf("expected balance=ledgerSum=92 after sweep, got balance=%d sum=%d", u.Balance, sum)
+	}
+}
+
+func TestCSRFHSTSAndFavicon(t *testing.T) {
+	_, _, prod, _ := setupTestEnv(t, nil, func(c *config.Config) {
+		c.AppEnv = "production"
+		c.AppOrigin = "https://launchpad.rahardjo.dev"
+	})
+	base := "https://launchpad.rahardjo.dev"
+
+	if hsts := doReq(prod, http.MethodGet, base+"/", "", nil, nil).Header().Get("Strict-Transport-Security"); hsts != "max-age=31536000; includeSubDomains" {
+		t.Fatalf("expected HSTS on HTTPS origin, got %q", hsts)
+	}
+
+	// Cross-site fetch metadata is rejected on cookie-auth mutating routes.
+	decodeMap(t, doReq(prod, http.MethodPost, base+"/api/logout", `{}`, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}), http.StatusForbidden)
+	// Missing Origin + non-JSON body (classic form CSRF) is rejected in production.
+	decodeMap(t, doReq(prod, http.MethodPost, base+"/api/logout", `x=1`, nil, map[string]string{"Content-Type": "application/x-www-form-urlencoded"}), http.StatusForbidden)
+	decodeMap(t, doReq(prod, http.MethodPost, base+"/api/logout", "", nil, nil), http.StatusForbidden)
+	// Same-origin fetch metadata or JSON content type passes the CSRF gate.
+	decodeMap(t, doReq(prod, http.MethodPost, base+"/api/logout", "", nil, map[string]string{"Sec-Fetch-Site": "same-origin"}), http.StatusOK)
+	decodeMap(t, doReq(prod, http.MethodPost, base+"/api/logout", `{}`, nil, nil), http.StatusOK)
+	// Foreign Origin still rejected.
+	decodeMap(t, doReq(prod, http.MethodPost, base+"/api/logout", `{}`, nil, map[string]string{"Origin": "https://evil.example"}), http.StatusForbidden)
+	// Webhooks and bearer API are exempt from browser CSRF checks.
+	decodeMap(t, doReq(prod, http.MethodPost, base+"/api/webhooks/sandbox", `{}`, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}), http.StatusUnauthorized)
+	decodeMap(t, doReq(prod, http.MethodPost, base+"/v1/chat/completions", `{}`, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}), http.StatusUnauthorized)
+
+	_, _, dev, _ := setupTestEnv(t, nil)
+	devRec := doReq(dev, http.MethodGet, "http://127.0.0.1:8080/", "", nil, nil)
+	if devRec.Header().Get("Strict-Transport-Security") != "" {
+		t.Fatalf("HSTS must not be sent on plain-HTTP origin")
+	}
+	decodeMap(t, doReq(dev, http.MethodPost, "http://127.0.0.1:8080/api/logout", `{}`, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}), http.StatusForbidden)
+
+	fav := doReq(prod, http.MethodGet, base+"/favicon.ico", "", nil, nil)
+	if fav.Code != http.StatusOK || fav.Header().Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(fav.Body.String(), "<svg") {
+		t.Fatalf("expected 200 image/svg+xml favicon, got code=%d ct=%q", fav.Code, fav.Header().Get("Content-Type"))
+	}
+}
+
+func TestRateLimiterIgnoresSpoofedXFFAndCapsBuckets(t *testing.T) {
+	_, _, h, _ := setupTestEnv(t, nil, func(c *config.Config) { c.DisableRateLimit = false })
+	login := func(headers map[string]string) int {
+		return doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/login", `{"username":"nobody","password":"badpassword"}`, nil, headers).Code
+	}
+	// Rotating the spoofable leftmost XFF hop must not mint fresh buckets.
+	for i := 0; i < 20; i++ {
+		if code := login(map[string]string{"X-Forwarded-For": fmt.Sprintf("10.9.%d.1, 203.0.113.9", i)}); code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: want 401, got %d", i+1, code)
+		}
+	}
+	if code := login(map[string]string{"X-Forwarded-For": "1.1.1.1, 203.0.113.9"}); code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 despite rotated leftmost XFF, got %d", code)
+	}
+	// Invalid CF-Connecting-IP / X-Real-IP fall through to XFF (still limited).
+	if code := login(map[string]string{"CF-Connecting-IP": "not-an-ip", "X-Real-IP": "nope", "X-Forwarded-For": "203.0.113.9"}); code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when proxy IP headers are invalid, got %d", code)
+	}
+	// A valid CF-Connecting-IP identifies a distinct client.
+	if code := login(map[string]string{"CF-Connecting-IP": "198.51.100.7", "X-Forwarded-For": "203.0.113.9"}); code != http.StatusUnauthorized {
+		t.Fatalf("expected distinct CF-Connecting-IP client to be allowed, got %d", code)
+	}
+
+	lim := server.NewRateLimiter(5, time.Minute)
+	now := time.Unix(1700000000, 0)
+	for i := 0; i < 10000; i++ {
+		if !lim.Allow(fmt.Sprintf("key-%d", i), now) {
+			t.Fatalf("key %d unexpectedly denied below cap", i)
+		}
+	}
+	if lim.Allow("overflow-key", now) {
+		t.Fatalf("expected new key denied (fail closed) once bucket cap is reached")
+	}
+	if !lim.Allow("key-0", now) {
+		t.Fatalf("expected existing key to keep working at cap")
+	}
+	if !lim.Allow("overflow-key", now.Add(2*time.Minute)) {
+		t.Fatalf("expected expired buckets pruned so new keys are admitted again")
 	}
 }

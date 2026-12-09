@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
 
 CREATE INDEX IF NOT EXISTS idx_ledger_user_created ON ledger_entries(user_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_pod_refund_ref ON ledger_entries(ref_id) WHERE kind = 'pod_refund';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_starter_grant_ref ON ledger_entries(ref_id) WHERE kind = 'starter_grant';
 
 CREATE TABLE IF NOT EXISTS deployments (
     id TEXT PRIMARY KEY,

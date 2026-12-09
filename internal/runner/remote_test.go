@@ -427,3 +427,41 @@ func TestOpusAuditRegressions(t *testing.T) {
 		srv.Close()
 	}
 }
+
+func TestLocalDockerStartAppliesSwapAndLogCaps(t *testing.T) {
+	r := NewLocalDocker()
+	var runArgs []string
+	r.ExecDocker = func(_ context.Context, args ...string) ([]byte, error) {
+		switch args[0] {
+		case "container":
+			if runArgs == nil {
+				return []byte("Error: No such container"), errors.New("exit 1")
+			}
+			return []byte("cid-1\ttrue\tdemo\tusr_0123456789abcdef01234567"), nil
+		case "ps":
+			return nil, nil
+		case "run":
+			runArgs = append([]string{}, args...)
+			return []byte("cid-1"), nil
+		}
+		return nil, fmt.Errorf("unexpected cmd %v", args)
+	}
+	if _, _, err := r.Start(context.Background(), "usr_0123456789abcdef01234567", "pod-0123456789ab", "sleep-sandbox"); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	joined := strings.Join(runArgs, " ")
+	for _, want := range []string{"--memory=32m", "--memory-swap=32m", "--log-opt max-size=1m", "--log-opt max-file=1", "--read-only", "--network=none", "--cap-drop=ALL"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("docker run args missing %q: %v", want, runArgs)
+		}
+	}
+	imgIdx := -1
+	for i, a := range runArgs {
+		if a == r.image() {
+			imgIdx = i
+		}
+	}
+	if logIdx := strings.Index(joined, "--log-opt"); imgIdx < 0 || logIdx > strings.Index(joined, r.image()) {
+		t.Fatalf("docker flags must precede the image: %v", runArgs)
+	}
+}

@@ -54,6 +54,7 @@ func TestExchangePKCEVerifiesES256JWKSAndRejectsTamperedTokens(t *testing.T) {
 	var srvURL string
 	now := time.Unix(1700000000, 0)
 	mode := "valid"
+	provider := "google"
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -91,10 +92,19 @@ func TestExchangePKCEVerifiesES256JWKSAndRejectsTamperedTokens(t *testing.T) {
 				exp = now.Add(-5 * time.Minute)
 			}
 			iss := srvURL + "/auth/v1"
+			aud := jwt.ClaimStrings{"authenticated"}
+			if mode == "wrong-aud" {
+				aud = jwt.ClaimStrings{"anon"}
+			}
+			if mode == "no-aud" {
+				aud = nil
+			}
 			claims := supabaseClaims{
-				Email: "iqbal@example.com",
+				Email:       "iqbal@example.com",
+				AppMetadata: appMetadata{Provider: provider},
 				RegisteredClaims: jwt.RegisteredClaims{
 					Issuer:    iss,
+					Audience:  aud,
 					Subject:   "sub-uuid-001",
 					ExpiresAt: jwt.NewNumericDate(exp),
 					IssuedAt:  jwt.NewNumericDate(now),
@@ -140,9 +150,29 @@ func TestExchangePKCEVerifiesES256JWKSAndRejectsTamperedTokens(t *testing.T) {
 	if _, err := client.ExchangePKCE(context.Background(), "code-123", "verifier-abc"); err == nil {
 		t.Fatalf("expected error on expired JWT")
 	}
+
+	for _, m := range []string{"wrong-aud", "no-aud"} {
+		mode = m
+		if _, err := client.ExchangePKCE(context.Background(), "code-123", "verifier-abc"); err == nil {
+			t.Fatalf("expected error on JWT audience mode %q", m)
+		}
+	}
+
+	mode = "valid"
+	for _, p := range []string{"email", "github"} {
+		provider = p
+		if _, err := client.ExchangePKCE(context.Background(), "code-123", "verifier-abc"); err == nil {
+			t.Fatalf("expected non-google provider %q to be rejected", p)
+		}
+	}
+	provider = ""
+	if _, err := client.ExchangePKCE(context.Background(), "code-123", "verifier-abc"); err != nil {
+		t.Fatalf("expected empty app_metadata.provider to be tolerated, got %v", err)
+	}
 }
 
 func TestExchangePKCEEmptyJWKSFallsBackToUserEndpoint(t *testing.T) {
+	userProvider := "google"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/auth/v1/.well-known/jwks.json":
@@ -155,8 +185,9 @@ func TestExchangePKCEEmptyJWKSFallsBackToUserEndpoint(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":    "legacy-sub-99",
-				"email": "legacy@example.com",
+				"id":           "legacy-sub-99",
+				"email":        "legacy@example.com",
+				"app_metadata": map[string]any{"provider": userProvider},
 			})
 		}
 	}))
@@ -169,6 +200,11 @@ func TestExchangePKCEEmptyJWKSFallsBackToUserEndpoint(t *testing.T) {
 	}
 	if id.Subject != "legacy-sub-99" || id.Email != "legacy@example.com" {
 		t.Fatalf("unexpected fallback identity: %+v", id)
+	}
+
+	userProvider = "email"
+	if _, err := client.ExchangePKCE(context.Background(), "c", "v"); err == nil {
+		t.Fatalf("expected userinfo with app_metadata.provider=email to be rejected")
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,26 @@ func mustDummyBcryptHash() []byte {
 }
 
 const maxActivePodsPerUser = 3
+
+// Fixed ?authError= codes; never reflect free text or upstream errors into the redirect URL.
+const (
+	authErrGoogleDisabled     = "google_disabled"
+	authErrGoogleDenied       = "google_denied"
+	authErrPKCEInvalid        = "pkce_invalid"
+	authErrGoogleVerifyFailed = "google_verify_failed"
+	authErrAccountSaveFailed  = "account_save_failed"
+	authErrSessionFailed      = "session_failed"
+)
+
+const (
+	maxAITokens           = 1024
+	staleAIUsageThreshold = 10 * time.Minute
+)
+
+var errSimulatedOutage = errors.New("simulated upstream outage (502)")
+
+// faviconSVG is the Phosphor RocketLaunch (duotone) icon used as the console logo.
+const faviconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="#4f46e5"><path d="M184,120v61.65a8,8,0,0,1-2.34,5.65l-34.35,34.35a8,8,0,0,1-13.57-4.53L128,176ZM136,72H74.35a8,8,0,0,0-5.65,2.34L34.35,108.69a8,8,0,0,0,4.53,13.57L80,128ZM40,216c37.65,0,50.69-19.69,54.56-28.18L68.18,161.44C59.69,165.31,40,178.35,40,216Z" opacity="0.2"/><path d="M223.85,47.12a16,16,0,0,0-15-15c-12.58-.75-44.73.4-71.41,27.07L132.69,64H74.36A15.91,15.91,0,0,0,63,68.68L28.7,103a16,16,0,0,0,9.07,27.16l38.47,5.37,44.21,44.21,5.37,38.49a15.94,15.94,0,0,0,10.78,12.92,16.11,16.11,0,0,0,5.1.83A15.91,15.91,0,0,0,153,227.3L187.32,193A15.91,15.91,0,0,0,192,181.64V123.31l4.77-4.77C223.45,91.86,224.6,59.71,223.85,47.12ZM74.36,80h42.33L77.16,119.52,40,114.34Zm74.41-9.45a76.65,76.65,0,0,1,59.11-22.47,76.46,76.46,0,0,1-22.42,59.16L128,164.68,91.32,128ZM176,181.64,141.67,216l-5.19-37.17L176,139.31Zm-74.16,9.5C97.34,201,82.29,224,40,224a8,8,0,0,1-8-8c0-42.29,23-57.34,32.86-61.85a8,8,0,0,1,6.64,14.56c-6.43,2.93-20.62,12.36-23.12,38.91,26.55-2.5,36-16.69,38.91-23.12a8,8,0,1,1,14.56,6.64Z"/></svg>`
 
 type Server struct {
 	cfg          config.Config
@@ -116,6 +137,11 @@ func New(cfg config.Config, st *store.Store, r runner.Runner, up ai.Upstream) *S
 			case <-ticker.C:
 				cctx, cancel := context.WithTimeout(sweepCtx, 15*time.Second)
 				_ = s.SweepStaleStartingPods(cctx)
+				if n, err := s.store.SweepStaleReservedAIUsage(cctx, staleAIUsageThreshold); err != nil {
+					log.Printf("stale ai_usage sweep failed: %v", err)
+				} else if n > 0 {
+					log.Printf("stale ai_usage sweep processed %d reservation(s)", n)
+				}
 				cancel()
 			}
 		}
@@ -192,6 +218,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /favicon.ico", s.handleFavicon)
 	mux.HandleFunc("GET /assets/styles.css", s.handleAsset("assets/styles.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /assets/theme.js", s.handleAsset("assets/theme.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/qr.js", s.handleAsset("assets/qr.js", "application/javascript; charset=utf-8"))
@@ -234,6 +261,9 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		if s.cfg.IsHTTPS() {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 
 		host := strings.ToLower(strings.TrimSpace(r.Host))
 		if !s.isHostAllowed(host, r.URL.Path, r.Method, allowedHosts) {
@@ -246,12 +276,22 @@ func (s *Server) Handler() http.Handler {
 		isBearerAPI := strings.HasPrefix(r.URL.Path, "/v1/")
 
 		if isMutating && !isWebhook && !isBearerAPI {
+			fetchSite := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+			if fetchSite == "cross-site" {
+				writeError(w, http.StatusForbidden, "Cross-site request blocked")
+				return
+			}
 			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
 				localOrigin := "http://" + host
 				if !strings.EqualFold(origin, s.cfg.AppOrigin) && (s.cfg.IsProduction() || !strings.EqualFold(origin, localOrigin)) {
 					writeError(w, http.StatusForbidden, "Origin not allowed")
 					return
 				}
+			} else if s.cfg.IsProduction() && fetchSite != "same-origin" &&
+				!strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+				// No Origin: only accept same-origin fetches or JSON bodies (cross-site JSON needs a CORS preflight).
+				writeError(w, http.StatusForbidden, "Origin required")
+				return
 			}
 		}
 
@@ -306,6 +346,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"liveAIUpstream": s.cfg.HasLiveAIUpstream(),
 		"googleAuth":     s.supabaseAuth != nil && s.supabaseAuth.GoogleEnabled(ctx),
 		"aiModel":        s.cfg.AIUpstreamModel,
+		"starterCredits": s.cfg.StarterCredits,
 	})
 }
 
@@ -313,6 +354,13 @@ func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(web.IndexHTML)
+}
+
+func (s *Server) handleFavicon(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, faviconSVG)
 }
 
 func (s *Server) handleAsset(name, contentType string) http.HandlerFunc {
@@ -361,7 +409,7 @@ func (s *Server) requireSessionUser(w http.ResponseWriter, r *http.Request) (sto
 
 func (s *Server) handleGoogleStart(w http.ResponseWriter, r *http.Request) {
 	if s.supabaseAuth == nil || !s.supabaseAuth.GoogleEnabled(r.Context()) {
-		http.Redirect(w, r, "/?authError="+url.QueryEscape("Login Google belum diaktifkan."), http.StatusSeeOther)
+		http.Redirect(w, r, "/?authError="+url.QueryEscape(authErrGoogleDisabled), http.StatusSeeOther)
 		return
 	}
 	verifier, challenge, err := auth.GeneratePKCE()
@@ -394,28 +442,28 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 
-	redirectErr := func(msg string) {
-		http.Redirect(w, r, "/?authError="+url.QueryEscape(msg), http.StatusSeeOther)
+	redirectErr := func(code string) {
+		http.Redirect(w, r, "/?authError="+url.QueryEscape(code), http.StatusSeeOther)
 	}
 
 	if s.supabaseAuth == nil {
-		redirectErr("Login Google belum diaktifkan pada server.")
+		redirectErr(authErrGoogleDisabled)
 		return
 	}
 	if errParam := strings.TrimSpace(r.URL.Query().Get("error")); errParam != "" {
-		redirectErr("Login Google dibatalkan atau ditolak oleh penyedia.")
+		redirectErr(authErrGoogleDenied)
 		return
 	}
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	if code == "" || cookieErr != nil || strings.TrimSpace(pkceCookie.Value) == "" {
-		redirectErr("Sesi PKCE login Google kedaluwarsa atau tidak valid.")
+		redirectErr(authErrPKCEInvalid)
 		return
 	}
 
 	ident, err := s.supabaseAuth.ExchangePKCE(r.Context(), code, strings.TrimSpace(pkceCookie.Value))
 	if err != nil {
 		log.Printf("google pkce exchange failed: %v", err)
-		redirectErr("Verifikasi identitas Google gagal. Pastikan akun atau konfigurasi Supabase aktif.")
+		redirectErr(authErrGoogleVerifyFailed)
 		return
 	}
 
@@ -431,12 +479,18 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		log.Printf("oauth user upsert failed: %v", err)
-		redirectErr("Gagal menyimpan akun ke PostgreSQL.")
+		redirectErr(authErrAccountSaveFailed)
 		return
+	}
+	if s.cfg.StarterCredits > 0 {
+		// Idempotent per user, so retrying on every login heals a previously failed grant.
+		if _, _, err := s.store.GrantStarterCredits(r.Context(), newID("ldg"), u.ID, s.cfg.StarterCredits); err != nil {
+			log.Printf("oauth starter credit grant failed: %v", err)
+		}
 	}
 	if err := s.issueSession(r.Context(), w, r, u.ID); err != nil {
 		log.Printf("oauth session issue failed: %v", err)
-		redirectErr("Gagal memulai sesi konsol.")
+		redirectErr(authErrSessionFailed)
 		return
 	}
 	http.Redirect(w, r, "/#/overview", http.StatusSeeOther)
@@ -506,6 +560,14 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.cfg.StarterCredits > 0 {
+		if bal, _, err := s.store.GrantStarterCredits(r.Context(), newID("ldg"), u.ID, s.cfg.StarterCredits); err != nil {
+			log.Printf("starter credit grant failed: %v", err)
+		} else {
+			u.Balance = bal
+		}
+	}
+
 	rawKey, _, err := s.generateAPIKey(r.Context(), u.ID, "default", 0)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to provision API key")
@@ -531,12 +593,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	username := strings.ToLower(strings.TrimSpace(in.Username))
 	u, err := s.store.GetUserByUsername(r.Context(), username)
+	// OAuth-only accounts store a non-bcrypt marker; compare against the dummy hash so
+	// timing does not reveal whether a username exists or is OAuth-only.
+	hasPassword := err == nil && strings.HasPrefix(u.PasswordHash, "$2")
 	hashToCheck := dummyBcryptHash
-	if err == nil {
+	if hasPassword {
 		hashToCheck = []byte(u.PasswordHash)
 	}
 	pwErr := bcrypt.CompareHashAndPassword(hashToCheck, []byte(in.Password))
-	if err != nil || pwErr != nil {
+	if !hasPassword || pwErr != nil {
 		writeError(w, http.StatusUnauthorized, "Invalid username or password")
 		return
 	}
@@ -635,6 +700,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			"webhookUrl":            s.cfg.AppOrigin + "/api/webhooks/sumopod",
 			"minTopupAmount":        s.cfg.MinTopupAmount(),
 			"defaultTopupAmount":    s.cfg.DefaultTopupAmount(),
+			"starterCredits":        s.cfg.StarterCredits,
 		},
 	})
 }
@@ -784,8 +850,8 @@ func (s *Server) handleSumoPodWebhook(w http.ResponseWriter, r *http.Request) {
 		eventType = pickStr(data, "event_type", "event", "type", "status")
 	}
 	normalizedEvent := strings.ToLower(strings.TrimSpace(eventType))
-	if normalizedEvent != "" &&
-		normalizedEvent != "payment.completed" &&
+	// Fail closed: an empty or unknown event never settles a payment.
+	if normalizedEvent != "payment.completed" &&
 		normalizedEvent != "payment.paid" &&
 		normalizedEvent != "completed" &&
 		normalizedEvent != "paid" &&
@@ -873,7 +939,7 @@ func (s *Server) handleSandboxWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "order_id and event_id are required")
 		return
 	}
-	if in.Status != "" && in.Status != "completed" {
+	if !strings.EqualFold(strings.TrimSpace(in.Status), "completed") {
 		writeJSON(w, http.StatusOK, map[string]any{"ignored": true, "status": in.Status})
 		return
 	}
@@ -1250,8 +1316,23 @@ type aiCompletionResult struct {
 	refundedCredits int64
 	balance         int64
 	requestedModel  string
+	refunded        bool
 	code            int
 	errMsg          string
+}
+
+// aiFailureReason maps upstream errors to fixed ledger sentinels so raw error text
+// (URLs, upstream bodies) never lands in ledger_entries.metadata.
+func aiFailureReason(err error) string {
+	var netErr interface{ Timeout() bool }
+	switch {
+	case errors.Is(err, errSimulatedOutage):
+		return "simulated_outage"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return "upstream_timeout"
+	default:
+		return "upstream_error"
+	}
 }
 
 func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKeyID string, req ai.ChatRequest, simulateErr bool) aiCompletionResult {
@@ -1270,8 +1351,23 @@ func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKe
 		return aiCompletionResult{code: http.StatusBadRequest, errMsg: "prompt exceeds 4000 bytes limit"}
 	}
 	reqModel := strings.TrimSpace(req.Model)
-	if reqModel == "" || (s.cfg.HasLiveAIUpstream() && (strings.EqualFold(reqModel, "gpt-4o-mini") || strings.EqualFold(reqModel, "default"))) {
-		req.Model = s.cfg.AIUpstreamModel
+	if reqModel == "" || strings.EqualFold(reqModel, "gpt-4o-mini") || strings.EqualFold(reqModel, "default") {
+		reqModel = s.cfg.AIUpstreamModel
+	}
+	if !slices.Contains(s.cfg.AllowedAIModels(), reqModel) {
+		return aiCompletionResult{code: http.StatusBadRequest, errMsg: "Unsupported model"}
+	}
+	req.Model = reqModel
+	req.MaxTokens = min(max(req.MaxTokens, 0), maxAITokens)
+	req.MaxCompletionTokens = min(max(req.MaxCompletionTokens, 0), maxAITokens)
+	if req.Temperature != nil && (*req.Temperature < 0 || *req.Temperature > 2) {
+		return aiCompletionResult{code: http.StatusBadRequest, errMsg: "temperature must be between 0 and 2"}
+	}
+	switch effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort)); effort {
+	case "", "low", "medium", "high":
+		req.ReasoningEffort = effort
+	default:
+		return aiCompletionResult{code: http.StatusBadRequest, errMsg: "reasoning_effort must be one of low, medium, high"}
 	}
 	requestedModel := req.Model
 
@@ -1290,7 +1386,7 @@ func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKe
 	var resp ai.ChatResponse
 	var err error
 	if simulateErr {
-		err = errors.New("simulated upstream outage (502)")
+		err = errSimulatedOutage
 	} else {
 		resp, err = s.aiUpstream.ChatCompletion(ctx, req)
 	}
@@ -1298,8 +1394,13 @@ func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKe
 		log.Printf("ai upstream error (%s): %v", usageID, err)
 		refCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		refundBal, _ := s.store.RefundAIUsage(refCtx, usageID, newID("ldg"), user.ID, apiKeyID, reserved, err.Error())
-		return aiCompletionResult{balance: refundBal, requestedModel: requestedModel, code: http.StatusBadGateway, errMsg: "AI upstream error; reserved credits refunded"}
+		refundBal, refundErr := s.store.RefundAIUsage(refCtx, usageID, newID("ldg"), user.ID, apiKeyID, reserved, aiFailureReason(err))
+		if refundErr != nil {
+			// The stale ai_usage sweeper retries this refund later.
+			log.Printf("ai refund failed (%s): %v", usageID, refundErr)
+			return aiCompletionResult{requestedModel: requestedModel, code: http.StatusBadGateway, errMsg: "AI upstream error; refund pending"}
+		}
+		return aiCompletionResult{balance: refundBal, requestedModel: requestedModel, refunded: true, code: http.StatusBadGateway, errMsg: "AI upstream error; reserved credits refunded"}
 	}
 
 	actual := ai.CalculateTokenCredits(resp.Model, resp.Usage, reserved)
@@ -1340,7 +1441,7 @@ func (s *Server) handlePlaygroundAI(w http.ResponseWriter, r *http.Request) {
 		Messages: []ai.ChatMessage{{Role: "user", Content: content}},
 	}, simulateErr)
 	if res.code != http.StatusOK {
-		writeJSON(w, res.code, map[string]any{"error": res.errMsg, "balance": res.balance, "refunded": res.code == http.StatusBadGateway})
+		writeJSON(w, res.code, map[string]any{"error": res.errMsg, "balance": res.balance, "refunded": res.refunded})
 		return
 	}
 	replyText := ""
