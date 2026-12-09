@@ -294,8 +294,12 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--focus-ring);
+}
+
+.rail :focus-visible {
+  box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--focus-ring);
 }
 
 .mono {
@@ -449,13 +453,49 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 }
 
 .rail-nav {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   flex: 1;
 }
 
+.rail-nav::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: var(--control-h);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  box-shadow: var(--shadow-button);
+  transform: translateY(0);
+  transition: transform 220ms var(--ease-out), background-color var(--dur-hover) var(--ease-out), box-shadow var(--dur-hover) var(--ease-out);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.rail-nav:has(.nav-item:nth-child(2)[aria-current="page"])::before {
+  transform: translateY(calc((var(--control-h) + 2px) * 1));
+}
+
+.rail-nav:has(.nav-item:nth-child(3)[aria-current="page"])::before {
+  transform: translateY(calc((var(--control-h) + 2px) * 2));
+}
+
+.rail-nav:has(.nav-item:nth-child(4)[aria-current="page"])::before {
+  transform: translateY(calc((var(--control-h) + 2px) * 3));
+}
+
+:root[data-theme="dark"] .rail-nav::before {
+  background: var(--ink-3);
+  box-shadow: var(--shadow-button);
+}
+
 .nav-item {
+  position: relative;
+  z-index: 1;
   height: var(--control-h);
   padding: 0 10px;
   border-radius: var(--radius-control);
@@ -470,12 +510,16 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   gap: 8px;
   width: 100%;
   text-align: left;
-  transition: background-color var(--dur-hover) var(--ease-out), color var(--dur-hover) var(--ease-out), transform var(--dur-hover) var(--ease-out);
+  transition: background-color var(--dur-hover) var(--ease-out), color var(--dur-hover) var(--ease-out), transform 140ms var(--ease-out);
 }
 
 .nav-item[aria-current="page"] {
-  background: var(--ink-2);
+  background: transparent;
   color: var(--ink-12);
+}
+
+.nav-item:not(:disabled):active {
+  transform: scale(0.985);
 }
 
 .rail-foot {
@@ -520,7 +564,11 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   gap: 8px;
   font-size: var(--text-body);
   color: var(--ink-12);
-  transition: background-color var(--dur-hover) var(--ease-out), transform var(--dur-hover) var(--ease-out);
+  transition: background-color var(--dur-hover) var(--ease-out), box-shadow var(--dur-hover) var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.account-trigger:not(:disabled):active {
+  transform: scale(0.985);
 }
 
 .account-trigger .chevron {
@@ -644,6 +692,10 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   padding: 28px 24px 64px;
 }
 
+.panel-main > section:not([hidden]) {
+  animation: view-in 200ms var(--ease-out);
+}
+
 .view-head {
   display: flex;
   align-items: flex-start;
@@ -683,6 +735,7 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 12px;
 }
@@ -789,7 +842,7 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   gap: 6px;
   text-decoration: none;
   white-space: nowrap;
-  transition: transform var(--dur-hover) var(--ease-out), background-color var(--dur-hover) var(--ease-out), color var(--dur-hover) var(--ease-out), opacity var(--dur-hover) var(--ease-out);
+  transition: transform 140ms var(--ease-out), background-color var(--dur-hover) var(--ease-out), box-shadow var(--dur-hover) var(--ease-out), color var(--dur-hover) var(--ease-out), opacity var(--dur-hover) var(--ease-out);
 }
 
 .btn-primary {
@@ -861,12 +914,25 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   align-items: center;
   gap: 5px;
   white-space: nowrap;
-  transition: transform var(--dur-hover) var(--ease-out), background-color var(--dur-hover) var(--ease-out);
+  transition: transform 140ms var(--ease-out), background-color var(--dur-hover) var(--ease-out), color var(--dur-hover) var(--ease-out), box-shadow var(--dur-hover) var(--ease-out);
+}
+
+.pill-btn[aria-pressed="true"] {
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  box-shadow: var(--shadow-primary);
 }
 
 :root[data-theme="dark"] .surface-raised .pill-btn,
 :root[data-theme="dark"] .surface-overlay .pill-btn {
   background: var(--ink-4);
+}
+
+:root[data-theme="dark"] .surface-raised .pill-btn[aria-pressed="true"],
+:root[data-theme="dark"] .surface-overlay .pill-btn[aria-pressed="true"] {
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  box-shadow: var(--shadow-primary);
 }
 
 .icon-btn {
@@ -907,58 +973,87 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   transform: scale(0.92);
 }
 
-/* Segmented Toggle */
+/* Segmented Toggle with smooth sliding thumb */
 .seg-track {
-  display: inline-flex;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  padding: 4px;
-  gap: 4px;
+  padding: 3px;
+  gap: 0;
   border-radius: 999px;
   background: var(--ink-3);
   height: var(--control-h);
 }
 
+.seg-track::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 999px;
+  background: var(--raised);
+  box-shadow: var(--shadow-toggle);
+  transform: translateX(0);
+  transition: transform 220ms var(--ease-out), background-color var(--dur-hover) var(--ease-out), box-shadow var(--dur-hover) var(--ease-out);
+  pointer-events: none;
+}
+
+.seg-track:has(.seg-opt:nth-child(2)[aria-checked="true"])::before,
+.seg-track:has(.seg-opt:nth-child(2)[aria-selected="true"])::before {
+  transform: translateX(100%);
+}
+
+:root[data-theme="dark"] .seg-track::before {
+  background: var(--ink-4);
+  box-shadow: 0 0 0 0.5px var(--ink-7), 0 1px 2px 0 rgb(0 0 0 / .5);
+}
+
 .seg-opt {
-  height: var(--control-h-pill);
-  padding: 0 11px;
+  position: relative;
+  z-index: 1;
+  height: 30px;
+  padding: 0 12px;
   border: 0;
   border-radius: 999px;
   background: transparent;
+  box-shadow: none;
   color: var(--ink-11);
   font-size: var(--text-body);
   line-height: 20px;
   letter-spacing: var(--tracking-label);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  white-space: nowrap;
   gap: 5px;
-  transition: background-color var(--dur-hover) var(--ease-out), color var(--dur-hover) var(--ease-out), transform var(--dur-hover) var(--ease-out);
+  transition: color var(--dur-hover) var(--ease-out), transform 140ms var(--ease-out);
 }
 
 .seg-opt[aria-checked="true"],
 .seg-opt[aria-selected="true"] {
-  background: var(--raised);
+  background: transparent;
   color: var(--ink-12);
-  box-shadow: var(--shadow-toggle);
+  box-shadow: none;
 }
 
-:root[data-theme="dark"] .seg-opt[aria-checked="true"],
-:root[data-theme="dark"] .seg-opt[aria-selected="true"] {
-  background: var(--ink-4);
-  box-shadow: 0 0 0 0.5px var(--ink-7), 0 1px 2px 0 rgb(0 0 0 / .5);
+.seg-opt:not(:disabled):active {
+  transform: scale(0.97);
 }
 
 .seg-track.full {
-  display: flex;
+  display: grid;
   width: 100%;
   margin-bottom: 18px;
 }
 
 .seg-track.full .seg-opt {
-  flex: 1;
   justify-content: center;
 }
 
-/* Fields (wells) */
+/* Fields (wells) + focus-within label & layered focus halo */
 .field {
   display: flex;
   flex-direction: column;
@@ -969,6 +1064,11 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 .field label {
   font-size: var(--text-body);
   line-height: var(--leading-body);
+  color: var(--ink-11);
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+.field:focus-within label {
   color: var(--ink-12);
 }
 
@@ -984,6 +1084,7 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   padding: 8px 12px;
   font-size: var(--text-field);
   line-height: var(--leading-body);
+  box-shadow: 0 0 0 0 transparent;
   transition: background-color var(--dur-hover) var(--ease-out), box-shadow var(--dur-hover) var(--ease-out);
 }
 
@@ -1001,8 +1102,15 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 .field select:focus,
 .field textarea:focus {
   outline: none;
+  background: var(--surface-top);
+  box-shadow: 0 0 0 1px var(--ink-8), 0 0 0 3px color-mix(in oklab, var(--focus-ring) 22%, transparent);
+}
+
+:root[data-theme="dark"] .field input:focus,
+:root[data-theme="dark"] .field select:focus,
+:root[data-theme="dark"] .field textarea:focus {
   background: var(--well-focus);
-  box-shadow: 0 0 0 2px var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--ink-8), 0 0 0 3px color-mix(in oklab, var(--focus-ring) 28%, transparent);
 }
 
 .field input[aria-invalid="true"],
@@ -1349,6 +1457,7 @@ tbody tr.row-flash {
   align-items: center;
   justify-content: center;
   padding: 16px;
+  animation: backdrop-in 180ms var(--ease-out);
 }
 
 .modal-card {
@@ -1427,6 +1536,7 @@ tbody tr.row-flash {
   justify-content: flex-end;
   background: var(--backdrop);
   backdrop-filter: blur(2px);
+  animation: backdrop-in 180ms var(--ease-out);
 }
 
 .drawer-card {
@@ -1440,7 +1550,7 @@ tbody tr.row-flash {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: drawer-in var(--dur-drawer) var(--ease-out);
+  animation: drawer-in 260ms var(--ease-drawer);
 }
 
 .sheet-handle {
@@ -1493,16 +1603,16 @@ tbody tr.row-flash {
     background: var(--primary-hover);
   }
   .btn-secondary:not(:disabled):hover,
-  .pill-btn:not(:disabled):hover,
+  .pill-btn:not([aria-pressed="true"]):not(:disabled):hover,
   .account-trigger:hover {
     background: var(--ink-2);
   }
   :root[data-theme="dark"] .btn-secondary:not(:disabled):hover,
-  :root[data-theme="dark"] .pill-btn:not(:disabled):hover {
+  :root[data-theme="dark"] .pill-btn:not([aria-pressed="true"]):not(:disabled):hover {
     background: var(--ink-4);
   }
   :root[data-theme="dark"] .surface-raised .btn-secondary:not(:disabled):hover,
-  :root[data-theme="dark"] .surface-raised .pill-btn:not(:disabled):hover,
+  :root[data-theme="dark"] .surface-raised .pill-btn:not([aria-pressed="true"]):not(:disabled):hover,
   :root[data-theme="dark"] .surface-overlay .btn-secondary:not(:disabled):hover {
     background: var(--ink-5);
   }
@@ -1522,7 +1632,7 @@ tbody tr.row-flash {
     background: var(--red-3);
     color: var(--red-11);
   }
-  .nav-item:hover {
+  .nav-item:not([aria-current="page"]):hover {
     background: var(--ink-2);
     color: var(--ink-12);
   }
@@ -1653,7 +1763,36 @@ tbody tr.row-flash {
     background: var(--line);
   }
 
+  .mobile-nav::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: 8px;
+    width: calc((100% - 16px) / 4);
+    height: 44px;
+    border-radius: var(--radius-control);
+    background: var(--ink-3);
+    transform: translateX(0);
+    transition: transform 220ms var(--ease-out);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .mobile-nav:has(.mobile-tab:nth-child(2)[aria-current="page"])::after {
+    transform: translateX(100%);
+  }
+
+  .mobile-nav:has(.mobile-tab:nth-child(3)[aria-current="page"])::after {
+    transform: translateX(200%);
+  }
+
+  .mobile-nav:has(.mobile-tab:nth-child(4)[aria-current="page"])::after {
+    transform: translateX(300%);
+  }
+
   .mobile-tab {
+    position: relative;
+    z-index: 1;
     min-height: 44px;
     border: 0;
     border-radius: var(--radius-control);
@@ -1667,11 +1806,16 @@ tbody tr.row-flash {
     justify-content: center;
     gap: 2px;
     padding: 4px 2px;
+    transition: color var(--dur-hover) var(--ease-out), transform 140ms var(--ease-out);
   }
 
   .mobile-tab[aria-current="page"] {
     color: var(--ink-12);
-    background: var(--ink-3);
+    background: transparent;
+  }
+
+  .mobile-tab:not(:disabled):active {
+    transform: scale(0.95);
   }
 
   .backdrop {
@@ -1734,14 +1878,24 @@ tbody tr.row-flash {
   }
 }
 
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes view-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 @keyframes pop-in {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
+  from { opacity: 0; transform: translateY(4px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes modal-in {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(8px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes drawer-in {
@@ -1775,9 +1929,18 @@ tbody tr.row-flash {
   .dot.live::after {
     animation: none;
   }
-  .modal-card, .drawer-card, .popover-menu, .toast {
-    animation: none;
+  .backdrop,
+  .drawer-wrap,
+  .modal-card,
+  .drawer-card,
+  .popover-menu,
+  .toast,
+  .panel-main > section:not([hidden]) {
+    animation: none !important;
   }
+  .rail-nav::before,
+  .seg-track::before,
+  .mobile-nav::after,
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
   }

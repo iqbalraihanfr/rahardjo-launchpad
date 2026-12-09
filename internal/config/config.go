@@ -21,11 +21,12 @@ type Config struct {
 	SumoPodPayAPIKey        string
 	SumoPodPayWebhookSecret string
 	SumoPodMinTopup         int64
-	LocalDocker             bool
-	AIUpstreamURL           string
-	AIUpstreamKey           string
-	AIUpstreamModel         string
-	AIReasoningEffort       string
+	LocalDocker              bool
+	AIUpstreamURL            string
+	AIUpstreamKey            string
+	AIUpstreamModel          string
+	AIUpstreamFallbackModels []string
+	AIReasoningEffort        string
 	PodDeployCost           int64
 	AIRequestCost           int64
 	DisableRateLimit        bool
@@ -50,10 +51,11 @@ func Load() Config {
 		SumoPodPayWebhookSecret: strings.TrimSpace(os.Getenv("SUMOPOD_PAY_WEBHOOK_SECRET")),
 		SumoPodMinTopup:         envInt64("SUMOPOD_MIN_TOPUP", 1000),
 		LocalDocker:             os.Getenv("LAUNCHPAD_LOCAL_DOCKER") == "1",
-		AIUpstreamURL:           strings.TrimRight(strings.TrimSpace(os.Getenv("AI_UPSTREAM_URL")), "/"),
-		AIUpstreamKey:           strings.TrimSpace(os.Getenv("AI_UPSTREAM_KEY")),
-		AIUpstreamModel:         envOr("AI_UPSTREAM_MODEL", "gpt-4o-mini"),
-		AIReasoningEffort:       strings.TrimSpace(os.Getenv("AI_REASONING_EFFORT")),
+		AIUpstreamURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("AI_UPSTREAM_URL")), "/"),
+		AIUpstreamKey:            strings.TrimSpace(os.Getenv("AI_UPSTREAM_KEY")),
+		AIUpstreamModel:          envOr("AI_UPSTREAM_MODEL", "gpt-4o-mini"),
+		AIUpstreamFallbackModels: envCSV("AI_UPSTREAM_FALLBACK_MODELS"),
+		AIReasoningEffort:        strings.TrimSpace(os.Getenv("AI_REASONING_EFFORT")),
 		PodDeployCost:           envInt64("POD_DEPLOY_COST", 10),
 		AIRequestCost:           envInt64("AI_REQUEST_COST", 8),
 		DisableRateLimit:        os.Getenv("DISABLE_RATE_LIMIT") == "1",
@@ -174,4 +176,19 @@ func envInt64(key string, fallback int64) int64 {
 		return fallback
 	}
 	return n
+}
+
+func envCSV(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

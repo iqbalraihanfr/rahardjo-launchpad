@@ -539,7 +539,6 @@
   /* ---------------- Render Views ---------------- */
   function renderDashboard(d) {
     const cfg = d.config;
-    $('envBadge').textContent = (cfg.appEnv || 'dev').toUpperCase();
     $('railBalance').textContent = formatCredits(d.user.balance);
     $('mobileBalance').textContent = formatCredits(d.user.balance);
     $('railUsername').textContent = `@${d.user.username}`;
@@ -677,14 +676,17 @@
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'pill-btn';
+      b.dataset.presetAmt = String(amt);
       b.textContent = `${amt.toLocaleString('id-ID')} kredit`;
       b.addEventListener('click', () => {
         inp.value = String(amt);
         inp.dataset.touched = '1';
         setFieldError('topupAmount', 'topupAmountErr', '');
+        syncPresetSelection();
       });
       presetRow.appendChild(b);
     });
+    syncPresetSelection();
 
     // Checkout panel: show explicit activeOrderId or newest pending payment or recently paid order
     const payments = d.payments || [];
@@ -783,9 +785,17 @@
     return wrap;
   }
 
+  function syncPresetSelection() {
+    const current = String($('topupAmount').value || '').trim();
+    document.querySelectorAll('#topupPresets [data-preset-amt]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.dataset.presetAmt === current ? 'true' : 'false');
+    });
+  }
+
   $('topupAmount').addEventListener('input', () => {
     $('topupAmount').dataset.touched = '1';
     setFieldError('topupAmount', 'topupAmountErr', '');
+    syncPresetSelection();
   });
 
   $('topupForm').addEventListener('submit', async (e) => {

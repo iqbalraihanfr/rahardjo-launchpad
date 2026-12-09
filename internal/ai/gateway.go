@@ -104,46 +104,111 @@ type OpenAIUpstream struct {
 	BaseURL                string
 	APIKey                 string
 	DefaultReasoningEffort string
+	FallbackModels         []string
 	Client                 *http.Client
 }
 
 func (o *OpenAIUpstream) Name() string { return "openai-compatible" }
 
+func (o *OpenAIUpstream) candidateModels(primary string) []string {
+	candidates := make([]string, 0, 1+len(o.FallbackModels))
+	seen := make(map[string]struct{}, 1+len(o.FallbackModels))
+	add := func(m string) {
+		m = strings.TrimSpace(m)
+		if m == "" {
+			return
+		}
+		if _, ok := seen[m]; ok {
+			return
+		}
+		seen[m] = struct{}{}
+		candidates = append(candidates, m)
+	}
+	add(primary)
+	for _, fb := range o.FallbackModels {
+		add(fb)
+	}
+	return candidates
+}
+
+func isRetryableStatus(statusCode int) bool {
+	switch statusCode {
+	case http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
 func (o *OpenAIUpstream) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
 	if strings.TrimSpace(req.ReasoningEffort) == "" && strings.TrimSpace(o.DefaultReasoningEffort) != "" {
 		req.ReasoningEffort = strings.TrimSpace(o.DefaultReasoningEffort)
 	}
+
+	candidates := o.candidateModels(req.Model)
+	if len(candidates) == 0 {
+		return ChatResponse{}, errors.New("no model specified for upstream request")
+	}
+
+	var lastErr error
+	for idx, candidate := range candidates {
+		attemptReq := req
+		attemptReq.Model = candidate
+		out, statusCode, err := o.doSingleAttempt(ctx, attemptReq)
+		if err == nil {
+			if strings.TrimSpace(out.Model) == "" {
+				out.Model = candidate
+			}
+			return out, nil
+		}
+		lastErr = err
+		if idx == len(candidates)-1 || ctx.Err() != nil {
+			break
+		}
+		// Never mask client auth or bad-request errors across fallback models.
+		if statusCode != 0 && !isRetryableStatus(statusCode) {
+			break
+		}
+	}
+	return ChatResponse{}, lastErr
+}
+
+func (o *OpenAIUpstream) doSingleAttempt(ctx context.Context, req ChatRequest) (ChatResponse, int, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
-		return ChatResponse{}, err
+		return ChatResponse{}, 0, err
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(o.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return ChatResponse{}, err
+		return ChatResponse{}, 0, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+o.APIKey)
 
 	client := o.Client
 	if client == nil {
-		client = &http.Client{Timeout: 45 * time.Second}
+		client = &http.Client{Timeout: 20 * time.Second}
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return ChatResponse{}, fmt.Errorf("upstream request: %w", err)
+		return ChatResponse{}, 0, fmt.Errorf("upstream request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 	if err != nil {
-		return ChatResponse{}, err
+		return ChatResponse{}, resp.StatusCode, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ChatResponse{}, fmt.Errorf("upstream HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return ChatResponse{}, resp.StatusCode, fmt.Errorf("upstream HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var out ChatResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return ChatResponse{}, fmt.Errorf("decode upstream response: %w", err)
+		return ChatResponse{}, resp.StatusCode, fmt.Errorf("decode upstream response: %w", err)
 	}
-	return out, nil
+	return out, resp.StatusCode, nil
 }

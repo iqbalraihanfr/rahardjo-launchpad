@@ -447,6 +447,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			"podDeployCost":         s.cfg.PodDeployCost,
 			"aiRequestCost":         s.cfg.AIRequestCost,
 			"aiModel":               s.cfg.AIUpstreamModel,
+			"aiFallbackModels":      s.cfg.AIUpstreamFallbackModels,
 			"aiUpstreamName":        s.aiUpstream.Name(),
 			"aiReasoningEffort":     s.cfg.EffectiveReasoningEffort(),
 			"webhookUrl":            s.cfg.AppOrigin + "/api/webhooks/sumopod",
@@ -1050,11 +1051,31 @@ func (s *Server) handleOpenAIModels(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.requireAPIKeyUser(w, r); !ok {
 		return
 	}
+	models := make([]map[string]any, 0, 1+len(s.cfg.AIUpstreamFallbackModels))
+	seen := make(map[string]struct{}, 1+len(s.cfg.AIUpstreamFallbackModels))
+	addModel := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		models = append(models, map[string]any{
+			"id":                  id,
+			"object":              "model",
+			"owned_by":            "rahardjo-launchpad",
+			"credits_per_request": s.cfg.AIRequestCost,
+		})
+	}
+	addModel(s.cfg.AIUpstreamModel)
+	for _, fb := range s.cfg.AIUpstreamFallbackModels {
+		addModel(fb)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data": []map[string]any{
-			{"id": s.cfg.AIUpstreamModel, "object": "model", "owned_by": "rahardjo-launchpad", "credits_per_request": s.cfg.AIRequestCost},
-		},
+		"data":   models,
 	})
 }
 

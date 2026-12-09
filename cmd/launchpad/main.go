@@ -49,6 +49,7 @@ func main() {
 			BaseURL:                cfg.AIUpstreamURL,
 			APIKey:                 cfg.AIUpstreamKey,
 			DefaultReasoningEffort: cfg.EffectiveReasoningEffort(),
+			FallbackModels:         cfg.AIUpstreamFallbackModels,
 		}
 	}
 
