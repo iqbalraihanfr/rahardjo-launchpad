@@ -140,6 +140,10 @@
     return `${Number(n || 0).toLocaleString('id-ID')} kredit`;
   }
 
+  function isPaidStatus(status) {
+    return status === 'completed' || status === 'paid';
+  }
+
   function safeExternalURL(raw) {
     try {
       const u = new URL(raw);
@@ -509,7 +513,7 @@
       try {
         const prevBalance = state.dashboard.user.balance;
         const fresh = await api('/api/dashboard');
-        const settled = (fresh.payments || []).find((p) => p.orderId === pending.orderId && p.status === 'paid');
+        const settled = (fresh.payments || []).find((p) => p.orderId === pending.orderId && isPaidStatus(p.status));
         if (settled) {
           state.flashLedgerRef = settled.orderId;
           state.lastPaidOrderId = settled.orderId;
@@ -694,7 +698,7 @@
     } else {
       cp.hidden = false;
       state.activeOrderId = activeOrder.orderId;
-      const isPaid = activeOrder.status === 'paid';
+      const isPaid = isPaidStatus(activeOrder.status);
       $('checkoutTitle').textContent = isPaid
         ? `Order ${activeOrder.orderId} lunas`
         : `Checkout ${activeOrder.orderId}`;
@@ -754,13 +758,13 @@
       td3.textContent = formatCredits(p.amount);
       const td4 = document.createElement('td');
       td4.appendChild(
-        p.status === 'paid'
+        isPaidStatus(p.status)
           ? statusLabelEl('Lunas', 'green', false)
           : statusLabelEl('Menunggu', 'amber', true)
       );
       const td5 = document.createElement('td');
       const safeUrl = safeExternalURL(p.paymentUrl || '');
-      if (safeUrl && p.status !== 'paid') {
+      if (safeUrl && !isPaidStatus(p.status)) {
         const a = document.createElement('a');
         a.href = safeUrl;
         a.target = '_blank';
