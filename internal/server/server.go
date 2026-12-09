@@ -1442,12 +1442,15 @@ func (s *Server) handlePlaygroundAI(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in, 16*1024) {
 		return
 	}
+	if in.SimulateError && !s.cfg.AllowSandboxSimulator {
+		writeError(w, http.StatusForbidden, "Sandbox simulator is disabled")
+		return
+	}
 	content := strings.TrimSpace(in.Prompt)
-	simulateErr := in.SimulateError && s.cfg.AllowSandboxSimulator
 	res := s.executeAICompletion(r.Context(), u, "", ai.ChatRequest{
 		Model:    in.Model,
 		Messages: []ai.ChatMessage{{Role: "user", Content: content}},
-	}, simulateErr)
+	}, in.SimulateError)
 	if res.code != http.StatusOK {
 		writeJSON(w, res.code, map[string]any{"error": res.errMsg, "balance": res.balance, "refunded": res.refunded})
 		return

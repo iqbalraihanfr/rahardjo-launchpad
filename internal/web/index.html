@@ -9,12 +9,17 @@
 <meta property="og:description" content="Platform cloud mini dengan sandbox pembayaran QRIS, pod terisolasi, dan gateway AI OpenAI-compatible.">
 <meta property="og:type" content="website">
 <link rel="icon" href="/favicon.ico" type="image/svg+xml">
-<link rel="stylesheet" href="/assets/styles.css">
+<link rel="stylesheet" href="/assets/styles.css?v=2">
 <script src="/assets/theme.js"></script>
 <script defer src="/assets/qr.js"></script>
-<script defer src="/assets/app.js"></script>
+<script defer src="/assets/app.js?v=2"></script>
 </head>
 <body>
+
+<div id="bootStatus" class="boot-status" role="status">
+  <span class="spinner" aria-hidden="true"></span>
+  Memeriksa sesi…
+</div>
 
 <div id="authView" class="auth-shell" hidden>
   <button type="button" class="theme-toggle" data-theme-toggle aria-label="Beralih ke mode gelap" aria-pressed="false" title="Beralih ke mode gelap">
@@ -417,6 +422,7 @@
               <span class="meta">Respons model</span>
               <button type="button" class="pill-btn" id="btnCopyAIReply" hidden>Salin respons</button>
             </div>
+            <p id="aiStatus" class="sr-only" role="status"></p>
             <pre id="aiOutput" class="code-box">Belum ada request pada sesi ini.</pre>
             <div id="aiReceiptBar" class="receipt-bar" hidden></div>
           </div>
@@ -560,7 +566,22 @@
   </aside>
 </div>
 
-<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<svg width="0" height="0" class="toast-filter" aria-hidden="true" focusable="false">
+  <filter id="toastGoo" x="-30%" y="-50%" width="160%" height="200%" color-interpolation-filters="sRGB">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="5"/>
+    <feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -8"/>
+  </filter>
+</svg>
+<div id="toast" class="toast" hidden>
+  <span class="toast-surface" aria-hidden="true"></span>
+  <svg class="toast-icon toast-success" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+  <svg class="toast-icon toast-error" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 6v7m0 4h.01"/></svg>
+  <span id="toastMessage"></span>
+  <button id="toastDismiss" class="icon-btn toast-dismiss" type="button" aria-label="Tutup notifikasi">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+  </button>
+</div>
+<div id="toastStatus" class="sr-only" role="status"></div>
 
 </body>
 </html>

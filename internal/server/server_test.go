@@ -1637,6 +1637,26 @@ func TestAIModelAllowlistAndParamClamping(t *testing.T) {
 	}
 }
 
+func TestPlaygroundRejectsDisabledRefundSimulation(t *testing.T) {
+	up := &recordingUpstream{}
+	st, _, h, _ := setupTestEnv(t, up, func(c *config.Config) {
+		c.AllowSandboxSimulator = false
+		c.StarterCredits = 50
+	})
+	reg := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/register",
+		`{"username":"refunddisabled","password":"strongpassword1"}`, nil, nil)
+	userID := decodeMap(t, reg, http.StatusCreated)["user"].(map[string]any)["id"].(string)
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/ai",
+		`{"prompt":"refund test","simulateError":true}`, reg.Result().Cookies(), nil), http.StatusForbidden)
+	if len(up.reqs) != 0 {
+		t.Fatalf("disabled simulation must not call upstream, got %d calls", len(up.reqs))
+	}
+	entries, err := st.ListLedger(context.Background(), userID, 10)
+	if err != nil || len(entries) != 1 || entries[0].Kind != "starter_grant" || entries[0].BalanceAfter != 50 {
+		t.Fatalf("disabled simulation must leave credits untouched: entries=%+v err=%v", entries, err)
+	}
+}
+
 func TestAIRefundMetadataSanitizedAndReasons(t *testing.T) {
 	up := &recordingUpstream{err: errors.New("upstream 500 from https://internal.example/v1?key=SECRET-LEAK")}
 	st, _, h, _ := setupTestEnv(t, up)

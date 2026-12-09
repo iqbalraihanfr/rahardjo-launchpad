@@ -113,7 +113,6 @@
     pollStartedAt: 0,
     confirmAction: null,
     lastFocused: null,
-    toastTimer: null,
     lastAIReplyText: '',
     starterCredits: 0,
   };
@@ -133,14 +132,47 @@
   }
   $('globalNoticeDismiss').addEventListener('click', clearNotice);
 
-  function showToast(msg, tone = 'green') {
-    const el = $('toast');
-    el.textContent = msg;
-    el.className = tone === 'red' ? 'toast tone-red' : 'toast';
-    el.hidden = false;
-    if (state.toastTimer) clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => { el.hidden = true; }, 5500);
+  const toast = $('toast');
+  let toastTimer;
+  let toastReturnFocus;
+
+  function dismissToast() {
+    clearTimeout(toastTimer);
+    if (toast.contains(document.activeElement)) toastReturnFocus?.focus();
+    toast.hidden = true;
+    $('toastStatus').textContent = '';
+    toastReturnFocus = null;
   }
+
+  function scheduleToastDismiss() {
+    clearTimeout(toastTimer);
+    if (!toast.hidden && !toast.matches(':hover, :focus-within')) {
+      toastTimer = setTimeout(dismissToast, toast.dataset.tone === 'red' ? 6000 : 4500);
+    }
+  }
+
+  function showToast(msg, tone = 'green') {
+    $('toastMessage').textContent = msg;
+    $('toastStatus').textContent = msg;
+    toast.dataset.tone = tone;
+    toast.hidden = false;
+    scheduleToastDismiss();
+  }
+  $('toastDismiss').addEventListener('click', dismissToast);
+  toast.addEventListener('pointerenter', (e) => {
+    if (e.pointerType === 'mouse') clearTimeout(toastTimer);
+  });
+  toast.addEventListener('pointerleave', scheduleToastDismiss);
+  toast.addEventListener('focusin', (e) => {
+    toastReturnFocus = e.relatedTarget;
+    clearTimeout(toastTimer);
+  });
+  toast.addEventListener('focusout', () => queueMicrotask(scheduleToastDismiss));
+  toast.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    dismissToast();
+  });
 
   function throwIfAborted(signal) {
     if (signal.aborted) {
@@ -152,28 +184,40 @@
 
   async function api(path, payload) {
     const signal = sessionRequests.signal;
+    const request = new AbortController();
+    const abortRequest = () => request.abort();
+    signal.addEventListener('abort', abortRequest, { once: true });
+    // Allow AI failover and settlement to finish within the Go server's 60s write timeout.
+    const timeout = setTimeout(abortRequest, payload === undefined ? 15000 : 65000);
     const opts = payload === undefined
-      ? { method: 'GET', credentials: 'same-origin', signal }
+      ? { method: 'GET', credentials: 'same-origin', signal: request.signal }
       : {
           method: 'POST',
           credentials: 'same-origin',
-          signal,
+          signal: request.signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         };
-    let res;
+    let res, data;
     try {
       res = await fetch(path, opts);
-    } catch (e) {
+      data = await res.json().catch((err) => {
+        if (res.ok || err.name !== 'SyntaxError') throw err;
+        return {};
+      });
       throwIfAborted(signal);
-      const err = new Error(translateApiError(0, ''));
+      throwIfAborted(request.signal);
+    } catch (_) {
+      throwIfAborted(signal);
+      const err = new Error(request.signal.aborted ? 'Server belum memberi respons. Waktu tunggu habis.' : translateApiError(0, ''));
       err.status = 0;
       err.network = true;
       err.payload = {};
       throw err;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', abortRequest);
     }
-    const data = await res.json().catch(() => ({}));
-    throwIfAborted(signal);
     if (!res.ok) {
       const err = new Error(translateApiError(res.status, data.error));
       err.status = res.status;
@@ -184,16 +228,28 @@
     return data;
   }
 
+  function setButtonState(btn, label, disabled) {
+    if (btn.hasAttribute('aria-busy')) {
+      btn.dataset.idleLabel = label;
+      if (disabled !== undefined) btn.dataset.idleDisabled = String(disabled);
+    } else {
+      btn.textContent = label;
+      if (disabled !== undefined) btn.disabled = disabled;
+    }
+  }
+
   async function withBusy(btn, busyText, fn) {
-    if (!btn) return fn();
-    const orig = btn.textContent;
+    btn.dataset.idleLabel = btn.textContent;
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     btn.textContent = busyText;
     try {
       return await fn();
     } finally {
-      btn.disabled = false;
-      btn.textContent = orig;
+      btn.removeAttribute('aria-busy');
+      setButtonState(btn, btn.dataset.idleLabel, btn.dataset.idleDisabled === 'true');
+      delete btn.dataset.idleLabel;
+      delete btn.dataset.idleDisabled;
     }
   }
 
@@ -300,7 +356,7 @@
     });
     const isReg = mode === 'register';
     $('authHeading').textContent = isReg ? 'Buat akun Launchpad' : 'Masuk ke Launchpad';
-    $('authSubmitBtn').textContent = isReg ? 'Buat akun' : 'Masuk';
+    setButtonState($('authSubmitBtn'), isReg ? 'Buat akun' : 'Masuk');
     $('authPass').setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
     setFieldError('authUser', 'authUserErr', '');
     setFieldError('authPass', 'authPassErr', '');
@@ -364,9 +420,7 @@
   window.addEventListener('pageshow', resetGoogleBtn);
 
   $('btnRetryBoot').addEventListener('click', () => {
-    clearAuthError();
-    loadDashboard().catch(() => {});
-    loadPublicHealth();
+    withBusy($('btnRetryBoot'), 'Memeriksa…', loadDashboard).catch(() => {});
   });
 
   $('btnGoogleAuth').addEventListener('click', () => {
@@ -399,18 +453,16 @@
       return;
     }
 
-    const endpoint = state.authMode === 'register' ? '/api/register' : '/api/login';
-    const busyText = state.authMode === 'register' ? 'Membuat akun…' : 'Memasuki konsol…';
+    const registering = state.authMode === 'register';
+    const endpoint = registering ? '/api/register' : '/api/login';
+    const busyText = registering ? 'Membuat akun…' : 'Memasuki konsol…';
     try {
-      const res = await withBusy($('authSubmitBtn'), busyText, () =>
-        api(endpoint, { username, password })
-      );
-      // Silently keep the new key so API snippets prefill; no reveal modal here.
-      if (state.authMode === 'register' && res && typeof res.apiKey === 'string') {
-        state.revealedKey = res.apiKey;
-      }
-      $('authPass').value = '';
-      await loadDashboard().catch(() => {});
+      await withBusy($('authSubmitBtn'), busyText, async () => {
+        const res = await api(endpoint, { username, password });
+        if (registering && typeof res.apiKey === 'string') state.revealedKey = res.apiKey;
+        $('authPass').value = '';
+        await loadDashboard().catch(() => {});
+      });
     } catch (err) {
       if (err.name === 'AbortError') return;
       showAuthError(err.message);
@@ -476,6 +528,7 @@
   function resetSession() {
     sessionRequests.abort();
     sessionRequests = new AbortController();
+    dismissToast();
     stopPolling();
     state.dashboard = null;
     state.activeOrderId = '';
@@ -500,6 +553,8 @@
     $('checkoutQRVisual').replaceChildren();
     $('checkoutFeedback').textContent = '';
     $('aiPrompt').value = $('aiPrompt').defaultValue;
+    setAIStatus('');
+    $('aiOutput').hidden = false;
     $('aiOutput').textContent = 'Belum ada request pada sesi ini.';
     $('aiReceiptBar').hidden = true;
     $('aiReceiptBar').replaceChildren();
@@ -1050,8 +1105,7 @@
     const offline = cfg.runnerMode === 'remote-docker' && cfg.runnerOnline === false;
     const lowPodCredit = d.user.balance < cfg.podDeployCost;
     $('podsOfflineNotice').hidden = !offline;
-    $('btnDeployPod').disabled = offline;
-    $('btnDeployPod').textContent = offline ? 'Worker pod sedang offline' : `Deploy pod (${cfg.podDeployCost} kredit)`;
+    setButtonState($('btnDeployPod'), offline ? 'Worker pod sedang offline' : `Deploy pod (${cfg.podDeployCost} kredit)`, offline);
     $('btnPodTopup').hidden = !lowPodCredit;
     $('podsDeployDesc').textContent = lowPodCredit
       ? `Saldo belum cukup: deploy pod butuh ${cfg.podDeployCost} kredit. Isi saldo terlebih dahulu.`
@@ -1224,7 +1278,7 @@
       ? `Saldo belum cukup: request AI butuh minimal ${cfg.aiRequestCost} kredit. Isi saldo terlebih dahulu.`
       : `Biaya menyesuaikan pemakaian token (batas reservasi ${cfg.aiRequestCost} kredit/request).`;
     $('btnAITopup').hidden = !lowAICredit;
-    $('btnSendAI').textContent = `Kirim prompt (maks ${cfg.aiRequestCost} kredit)`;
+    setButtonState($('btnSendAI'), `Kirim prompt (maks ${cfg.aiRequestCost} kredit)`);
     $('btnTestRefund').hidden = !cfg.allowSandboxSimulator;
 
     $('keysTableContainer').replaceChildren(buildKeysTable(d.apiKeys || []));
@@ -1309,33 +1363,52 @@
 
   function aiFailureReceipt(err, label) {
     const bal = err.payload && typeof err.payload.balance === 'number' ? err.payload.balance : null;
-    if (err.payload && err.payload.refunded) {
-      return [label, '0 kredit ditagih (auto-refund)'].concat(bal === null ? [] : [`saldo tetap ${formatCredits(bal)}`]);
+    if (err.payload?.refunded === true) {
+      return [label, '0 kredit ditagih (auto-refund)'].concat(bal === null ? [] : [`saldo ${formatCredits(bal)}`]);
     }
-    if (err.status === 502) {
-      return [label, 'Pengembalian kredit sedang diproses'].concat(bal === null ? [] : [`saldo ${formatCredits(bal)}`]);
+    if (err.status === 502 && err.payload?.refunded === false) {
+      return [label, 'Pengembalian kredit sedang diproses'];
     }
     if (err.status === 402) return ['Permintaan dibatalkan', LOW_BALANCE_TEXT];
+    if (err.network || err.status >= 500) {
+      return ['Status kredit belum terkonfirmasi', 'Periksa saldo dan riwayat sebelum mengirim ulang.'];
+    }
     return ['Permintaan dibatalkan', '0 kredit ditagih'];
   }
 
-  $('aiPrompt').addEventListener('input', () => setFieldError('aiPrompt', 'aiPromptErr', ''));
-  $('aiForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    setFieldError('aiPrompt', 'aiPromptErr', '');
-    const prompt = $('aiPrompt').value.trim();
-    if (!prompt) {
-      setFieldError('aiPrompt', 'aiPromptErr', 'Masukkan prompt terlebih dahulu.');
-      $('aiPrompt').focus();
-      return;
-    }
+  function setAIStatus(message, pending = false) {
+    const status = $('aiStatus');
+    status.className = pending ? 'code-box ai-pending' : 'sr-only';
+    status.textContent = message;
+  }
+
+  async function runPlayground(prompt, simulateError = false) {
+    const send = $('btnSendAI');
+    const test = $('btnTestRefund');
+    if (send.disabled || test.disabled) return;
+    const [button, other] = simulateError ? [test, send] : [send, test];
+    const output = $('aiOutput');
+    const copy = $('btnCopyAIReply');
+    const signal = sessionRequests.signal;
+    other.disabled = true;
+    state.lastAIReplyText = '';
+    copy.hidden = true;
+    output.hidden = true;
+    setAIReceipt([]);
+    setAIStatus(simulateError ? 'Menguji pengembalian kredit…' : 'Model sedang menyiapkan respons…', true);
+    const slow = setTimeout(() => {
+      button.textContent = 'Masih diproses…';
+      setAIStatus('Permintaan masih diproses. Anda bisa membuka menu lain sambil menunggu.', true);
+    }, 10000);
+    let statusMessage, tone;
     try {
-      const res = await withBusy($('btnSendAI'), 'Mengirim…', () =>
-        api('/api/ai', { prompt })
+      const res = await withBusy(button, simulateError ? 'Menguji…' : 'Menyiapkan respons…', () =>
+        api('/api/ai', { prompt, simulateError })
       );
       state.lastAIReplyText = res.reply || '';
-      $('aiOutput').textContent = state.lastAIReplyText || '(respons kosong)';
-      $('btnCopyAIReply').hidden = !state.lastAIReplyText;
+      output.textContent = state.lastAIReplyText || '(respons kosong)';
+      copy.hidden = !state.lastAIReplyText;
+      statusMessage = 'Respons model siap.';
       const u = res.usage || {};
       const modelLabel = res.failover && res.requestedModel
         ? `model ${res.model} (failover dari ${res.requestedModel})`
@@ -1346,30 +1419,39 @@
         `-${res.charged} kredit`,
         `saldo ${formatCredits(res.balance)}`,
       ]);
-      await loadDashboard();
     } catch (err) {
       if (err.name === 'AbortError') return;
-      // Show the translated error once (output); the receipt bar carries different context.
-      $('aiOutput').textContent = err.message;
-      $('btnCopyAIReply').hidden = true;
-      setAIReceipt(aiFailureReceipt(err, 'Permintaan gagal'));
-      await loadDashboard().catch(() => {});
+      const simulatedRefund = simulateError && err.payload?.refunded === true;
+      output.textContent = simulatedRefund ? 'Simulasi berhasil. Kredit dikembalikan.' : err.message;
+      setAIReceipt(aiFailureReceipt(err, simulatedRefund ? 'Uji auto-refund' : 'Permintaan gagal'));
+      statusMessage = output.textContent;
+      tone = simulatedRefund ? 'green' : 'red';
+    } finally {
+      clearTimeout(slow);
+      other.disabled = false;
+      if (!signal.aborted) {
+        setAIStatus(statusMessage);
+        output.hidden = false;
+        if (state.view !== 'ai') showToast(statusMessage, tone);
+      }
     }
-  });
+    await loadDashboard().catch(() => {});
+  }
 
-  $('btnTestRefund').addEventListener('click', async () => {
-    const prompt = $('aiPrompt').value.trim() || 'Uji refund atomik';
-    try {
-      await withBusy($('btnTestRefund'), 'Menguji…', () =>
-        api('/api/ai', { prompt, simulateError: true })
-      );
-    } catch (err) {
-      if (err.name === 'AbortError') return;
-      $('aiOutput').textContent = `Simulasi gagal upstream: ${err.message}`;
-      $('btnCopyAIReply').hidden = true;
-      setAIReceipt(aiFailureReceipt(err, 'Simulasi error upstream'));
-      await loadDashboard().catch(() => {});
+  $('aiPrompt').addEventListener('input', () => setFieldError('aiPrompt', 'aiPromptErr', ''));
+  $('aiForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const prompt = $('aiPrompt').value.trim();
+    if (!prompt) {
+      setFieldError('aiPrompt', 'aiPromptErr', 'Masukkan prompt terlebih dahulu.');
+      $('aiPrompt').focus();
+      return;
     }
+    setFieldError('aiPrompt', 'aiPromptErr', '');
+    runPlayground(prompt);
+  });
+  $('btnTestRefund').addEventListener('click', () => {
+    runPlayground($('aiPrompt').value.trim() || 'Uji refund atomik', true);
   });
 
   copyWithFeedback($('btnCopyAIReply'), () => state.lastAIReplyText);
@@ -1478,5 +1560,5 @@ print(res.choices[0].message.content)`;
     } catch (_) {}
   })();
 
-  loadDashboard().catch(() => {});
+  loadDashboard().catch(() => {}).finally(() => { $('bootStatus').hidden = true; });
 })();
