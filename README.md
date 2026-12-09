@@ -1,116 +1,98 @@
 # Rahardjo Launchpad
 
-Mini cloud platform & OpenAI-compatible AI gateway built in **Go + PostgreSQL**, designed as a focused vertical slice for SumoPod engineering selection and production-safe portfolio demonstration.
+Rahardjo Launchpad is a mini cloud platform with account management, QRIS sandbox top-ups, hardened container pods, and a credit-metered OpenAI-compatible AI gateway. The Go control plane serves a modular HTML/CSS/JS console via `embed.FS` and stores sessions, balances, and deployment records in PostgreSQL.
 
-- **Live demo (Option B stateless web + isolated Postgres):** `https://launchpad.rahardjo.dev`
+## Demo & Live Links
 
-Core end-to-end flow:
-**Register / Login + API Key → Signed Idempotent Top-up Webhook → Hardened Pods Deploy (+ Security Advisor) → Atomic Credit-Metered AI Gateway (`/v1/chat/completions`)**
+[Open the live demo](https://launchpad.rahardjo.dev) · [Coolify deployment guide](docs/DEPLOY_COOLIFY.md) · [Verification evidence](docs/VERIFICATION.md)
 
----
+**60-second reviewer flow after the starter-credit rollout**
+
+1. Create an account and check the 50 starter credits in the overview.
+2. Deploy a **Heartbeat Worker**, open its logs, and stop it when finished. Remote Docker requires the isolated runner to be online.
+3. Open **AI & API Key** and send a prompt from the AI Playground. For SDK testing, create an API key and call `POST /v1/chat/completions`.
+
+Demo screenshots and walkthrough video will appear here when available.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Browser["Web UI / curl Client"] -->|"Session Cookie or Bearer sk-rlp-..."| WebApp["Go Control Plane (Launchpad HTTP)"]
-    WebApp -->|"SQL Transactions (FOR UPDATE + UNIQUE event_id)"| PG[("PostgreSQL 16")]
-    Sandbox["SumoPod Managed Payment Sandbox / Signed Simulator"] -->|"HTTPS POST + HMAC / Svix Signature"| WebApp
-    WebApp -->|"APP_ENV=production -> Simulated Mode (No Docker Socket)"| SimPods["Safe Simulated Pods"]
-    WebApp -->|"Local Demo Only (LAUNCHPAD_LOCAL_DOCKER=1)"| Docker["Isolated Local Docker (Colima / BusyBox 1.37)"]
-    WebApp -->|"Atomic Reserve -> Upstream -> Settle / Refund"| AI["AI Upstream (Rp0 Mock or OpenAI-Compatible)"]
+    Client["Browser / SDK Client"] -->|"Session cookie or Bearer API key"| Web["Go Control Plane · alexedwards/scs/v2 + Postgres"]
+    Web -->|"Sessions, ledger, and pod state"| PG[("PostgreSQL 16")]
+    Web <-->|"Google OAuth PKCE S256 · JWKS via keyfunc/v3"| Auth["Supabase Auth / Google"]
+    Web -->|"Create QRIS sandbox order"| Pay["SumoPod Managed Payment Sandbox · api-pay-sandbox.sumopod.com"]
+    Pay -->|"Svix HMAC webhook"| Web
+    Web -->|"LPR1 HMAC-SHA256 over Cloudflare Tunnel"| Runner["Isolated cmd/runnerd · remote-docker"]
+    Runner --> Pods["Pinned busybox@sha256:a7dbc319… · --network=none · --read-only · 65534:65534 · --cap-drop=ALL"]
+    Web --> Gateway["AI Gateway · /v1/chat/completions · reserve, settle, auto-refund"]
+    Gateway -->|"Configured model ladder · 60s per-model circuit breaker"| AI["Google AI Studio · gemini-4-hydrogen → descending Gemini 3.x"]
 ```
 
-### Why Control Plane & Container Execution Are Separated
-- **Fail-closed production guard:** `config.Validate()` refuses to start if `APP_ENV=production` and `LAUNCHPAD_LOCAL_DOCKER=1` are set together.
-- **Public web deployment (`https://launchpad.rahardjo.dev`):** runs **only** the stateless Go binary (`~256 MiB` limit) and isolated PostgreSQL (`~512 MiB` limit) with **no** `/var/run/docker.sock` mounted on the host.
-- **Local hardened runner (`LAUNCHPAD_LOCAL_DOCKER=1`):** executes allowlisted `busybox:1.37` templates (`heartbeat-worker`, `sleep-sandbox`) with `--pull=never`, `--network=none`, `--read-only`, `--user 65534:65534`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=16`, `--memory=32m`, and `--cpus=0.10`.
-
----
+The shared Coolify VPS runs the stateless Go app (256 MiB, 0.5 CPU) and isolated PostgreSQL (512 MiB). The production app has no `/var/run/docker.sock` mount. `config.Validate()` rejects `LAUNCHPAD_LOCAL_DOCKER=1` in production. Docker execution stays on the isolated runner host.
 
 ## Honest Matrix: Real vs Sandbox / Simulated
 
-| Capability | Status | Implementation Detail |
-| :--- | :--- | :--- |
-| Accounts, Sessions, Password Hashing | **Real** | PostgreSQL `users` & `sessions`, `bcrypt`, `HttpOnly` + `__Host-` cookie when HTTPS |
-| Credit Balance & Audit Trail | **Real** | PostgreSQL `balance >= 0` check constraint + append-only `ledger_entries` |
-| Payment Idempotency & Webhook Security | **Real** | Constant-time HMAC / Svix `v1` signature check (`±5m` skew) + `UNIQUE(provider, provider_event_id)` inside DB tx |
-| SumoPod Managed Payment Sandbox | **Adapter Ready** | Calls `POST /api/v1/payments` with `X-Api-Key` when `SUMOPOD_PAY_API_KEY` is set; falls back to signed local webhook simulator otherwise |
-| Container Pods Execution | **Real Locally / Safe Simulated in Prod** | Real hardened Docker containers locally (`LAUNCHPAD_LOCAL_DOCKER=1`); safe simulation on shared public VPS |
-| Security Advisor | **Real Policy Check** | Computes `0–100` posture score from runtime flags & isolation boundary |
-| AI Gateway (`/v1/chat/completions`) | **Real Accounting / Rp0 Mock Upstream** | OpenAI-compatible HTTP API with `Bearer sk-rlp-...`, per-key budget caps, atomic reserve/settle/refund; defaults to deterministic Rp0 mock unless `AI_UPSTREAM_URL` + `AI_UPSTREAM_KEY` are configured |
-
----
+| Capability | Status | Implementation |
+| --- | --- | --- |
+| Accounts and sessions | Real | PostgreSQL-backed `alexedwards/scs/v2` sessions, bcrypt password hashes, and an HTTP-only `__Host-lp_session` cookie over HTTPS. |
+| Google sign-in | Real | Supabase Auth with server-side PKCE S256 and JWT verification against JWKS via `keyfunc/v3`. Google sign-in availability follows the OAuth provider settings. |
+| Balances and starter credits | Real accounting | PostgreSQL enforces non-negative balances and records changes in the ledger. With `STARTER_CREDITS=50`, each new account receives a one-time, idempotent grant of 50 demo credits for reviewer onboarding. |
+| QRIS top-ups and webhook idempotency | Real sandbox integration | SumoPod Managed Payment Sandbox creates QRIS orders. Verified Svix webhooks credit completed payments once. Sandbox payments use demo funds. |
+| Container pods | Real hardened containers | The public demo uses `remote-docker` via `cmd/runnerd` on an isolated local host when it is online. If the runner is offline, deployment fails safely and reserved credits are refunded. `local-docker` supports isolated development. With neither runner configured, pod behavior is simulated. |
+| Security Advisor | Real policy check | Scores runtime and isolation settings from 0 to 100. |
+| AI Gateway | Real accounting with live or mock upstream | The OpenAI-compatible API reserves credits and settles based on token usage, with per-key budgets and automatic refunds. The demo uses Google AI Studio's free tier and the descending Gemini 3.x fallback ladder. With upstream credentials unset, a deterministic Rp0 mock handles requests. |
 
 ## Quickstart
 
-### 1. Local Go + PostgreSQL (with optional real Docker Pods)
-Start PostgreSQL 16 (example via Docker):
+### 1. Run Go and PostgreSQL locally
+
 ```bash
 docker run -d --name launchpad-pg --memory=512m \
   -e POSTGRES_USER=launchpad -e POSTGRES_PASSWORD=launchpad -e POSTGRES_DB=launchpad \
   -p 127.0.0.1:5433:5432 postgres:16-alpine
+
+DATABASE_URL='postgres://launchpad:launchpad@127.0.0.1:5433/launchpad?sslmode=disable' \
+  STARTER_CREDITS=50 ALLOW_SANDBOX_SIMULATOR=1 go run ./cmd/launchpad
 ```
 
-Pull BusyBox (only if testing real local Docker Pods or `cmd/runnerd`):
-```bash
-docker pull busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-```
+Open `http://127.0.0.1:8080` and create an account. These settings use simulated pods and the local AI mock. Docker Compose also starts a local Go app and database with `docker compose up --build`.
 
-Run the server:
-```bash
-cp .env.example .env
-DATABASE_URL="postgres://launchpad:launchpad@127.0.0.1:5433/launchpad?sslmode=disable" \
-  ALLOW_SANDBOX_SIMULATOR=1 \
-  LAUNCHPAD_LOCAL_DOCKER=1 \
-  go run ./cmd/launchpad
-```
-Open `http://127.0.0.1:8080`.
+For hardened pods, pull the pinned image into an isolated Docker daemon using the [runner setup](docs/DEPLOY_COOLIFY.md#isolated-remote-runner). Then choose one mode.
 
-### 2. Docker Compose (Safe Stateless Stack)
-```bash
-docker compose up --build
-```
+- **Local Docker** · Run the app against that daemon with `LAUNCHPAD_LOCAL_DOCKER=1`.
+- **Remote Docker** · Run `go run ./cmd/runnerd` with the isolated daemon and a separate `REMOTE_RUNNER_SECRET` of at least 32 bytes. In another terminal, start the app with the same secret, `REMOTE_RUNNER_URL=http://127.0.0.1:8787`, and `LAUNCHPAD_LOCAL_DOCKER=0`. Use the HTTPS tunnel URL for Coolify.
 
----
+### 2. Call the OpenAI-compatible gateway
 
-## Calling the OpenAI-Compatible Gateway
-
-After registering an account in the UI, copy the once-shown `sk-rlp-...` key:
+In **AI & API Key**, select **Buat API key** and save the key when it appears. Pass it as a bearer token. For the public demo, use `https://launchpad.rahardjo.dev` and a model listed by `GET /v1/models`.
 
 ```bash
-curl http://127.0.0.1:8080/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer sk-rlp-YOUR_KEY" \
-  -d '{
-    "model": "gpt-4o-mini",
-    "messages": [{"role": "user", "content": "Halo dari Launchpad"}]
-  }'
+export LAUNCHPAD_API_KEY='sk-rlp-YOUR_KEY'
+curl -fsS -i http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer ${LAUNCHPAD_API_KEY}" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Halo dari Launchpad"}]}'
+
+curl -fsS http://127.0.0.1:8080/v1/balance \
+  -H "Authorization: Bearer ${LAUNCHPAD_API_KEY}"
 ```
 
-Check remaining balance & per-key spend:
-```bash
-curl http://127.0.0.1:8080/v1/balance \
-  -H "Authorization: Bearer sk-rlp-YOUR_KEY"
-```
-
----
+The completion includes usage and credit headers. The balance endpoint reports your remaining credits and the key's spend.
 
 ## Threat Model & Key Controls
 
-- **Double-credit webhook replay / race:** Protected by `SELECT ... FOR UPDATE OF p` + `UNIQUE(provider, provider_event_id)` in the same Postgres transaction as the balance increment and ledger insert.
-- **Concurrent AI overspend ("nombok" prevention):** Credits are reserved atomically upfront (`UPDATE users SET balance = balance - $1 WHERE id = $2 AND balance >= $1`) before calling the AI upstream; upstream errors trigger an automatic transactional refund (`ai_refund`).
-- **Cross-tenant access (IDOR):** Every `/api/projects/{id}`, `/api/keys/{id}`, and `/api/sandbox/confirm` query scopes by authenticated `user_id` and returns `404` for cross-tenant IDs.
-- **Host / CSRF abuse:** Production enforces `APP_ORIGIN` host allowlist (allowing loopback only on `GET /healthz`), `Origin` verification on browser mutations, `__Host-` `Secure` `HttpOnly` cookies over HTTPS, and per-IP rate limiting.
-- **Container escape risk:** Allowlisted templates only, non-root `65534:65534`, read-only rootfs, `--network=none`, `--cap-drop=ALL`, strict PID/memory/CPU limits, and zero Docker socket access in production.
+These controls describe the configuration after the hardening rollout.
 
----
+- **Webhook replay and provider confusion.** Signature and timestamp checks precede processing. The transaction selects the order with an `AND p.provider` binding and a row lock. `UNIQUE(provider, provider_event_id)` and the atomic ledger write prevent duplicate credit.
+- **Overspend and upstream failures.** A conditional Postgres update reserves credits before the AI call. The gateway restricts requests to the configured model allowlist, settles against token usage, and refunds reserves on upstream errors. Ledger metadata is sanitized before storage.
+- **Cross-tenant access.** Pod, API key, and sandbox payment operations are scoped to the authenticated account.
+- **Browser and proxy boundaries.** The app checks the configured host and mutation origins, uses secure session cookies over HTTPS, and enforces `script-src 'self'; style-src 'self'`. Per-IP rate limiting uses `clientIP()` to resolve the caller address behind the reverse proxy. The production ingress must normalize forwarded client-IP headers before they reach the app.
+- **Runner authentication and isolation.** `LPR1` authenticates requests with HMAC-SHA256, a timestamp, and a single-use nonce. The runner uses allowlisted templates from a pinned BusyBox image with `--pull=never`, `--network=none`, `--read-only`, `--user 65534:65534`, `--cap-drop=ALL`, `no-new-privileges`, and PID, memory, and CPU caps.
 
 ## Verification
 
-See [docs/VERIFICATION.md](docs/VERIFICATION.md), [docs/HANDOFF.md](docs/HANDOFF.md), and [bench/streaming-proxy/RESULTS.md](bench/streaming-proxy/RESULTS.md) for the full test suite (`go test -race ./...`), concurrency stress tests (50 parallel AI calls, 16 parallel signed webhooks), `linux/amd64` static build, local `docker inspect` verification, and the isolated Go vs Rust SSE streaming proxy benchmark.
-
----
+The evidence log records the race-detector suite, 50 concurrent AI calls, 16 concurrent signed webhooks, the Linux static build, and Docker inspection of a hardened pod. The handoff summarizes the latest verified deployment. [Verification evidence](docs/VERIFICATION.md) · [Handoff](docs/HANDOFF.md)
 
 ## Go vs Rust SSE Streaming Proxy Benchmark (Measured)
 
@@ -129,8 +111,11 @@ Before introducing a second language stack for `/v1/chat/completions`, we benchm
 
 ## Day-2 Roadmap
 
-1. **Frontend migration:** React + Vite SPA consuming the same Go JSON API.
-2. **Redis rate limiting:** Per-key `RPM` / `TPM` sliding-window limits alongside Postgres budget enforcement.
-3. **SSE streaming settlement:** Streaming `POST /v1/chat/completions` (`stream=true`) with `stream_options.include_usage` post-stream settlement.
-4. **Live LLM upstream:** Configurable OpenAI-compatible router upstream with per-model pricing.
-5. **Rust data plane (evaluated & deferred):** Measured via [bench/streaming-proxy/RESULTS.md](bench/streaming-proxy/RESULTS.md) (keep Go-only unless single-node tens of thousands of streams make RSS the binding limit after tuning `GOMEMLIMIT`/`GOGC`).
+1. Add Redis-backed per-key RPM and TPM limits alongside Postgres budget enforcement.
+2. Add SSE support for `stream: true` and settle credits after the stream ends using usage data.
+3. Move `cmd/runnerd` to a dedicated 24/7 sandbox VM with Cloudflare Access service tokens.
+4. Revisit Rust if extreme single-node streaming concurrency makes memory the binding limit after Go tuning. The Go control plane and embedded vanilla console remain the project stack under `SMP-004`.
+
+## License
+
+[MIT](LICENSE)

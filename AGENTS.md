@@ -14,5 +14,5 @@ Handoff kanonis repo ada di [docs/HANDOFF.md](docs/HANDOFF.md).
 - **Jalur produk saja:** jangan pernah menguji, memindai, atau mencari celah keamanan pada situs maupun layanan produksi `sumopod.com`. Audit keamanan hanya dilakukan terhadap kode di repo ini.
 - **Isolasi produksi (Opsi B):** demo publik di `https://launchpad.rahardjo.dev` **hanya** menjalankan web app Go stateless + Postgres terisolasi dengan batasan resource ketat. **Dilarang keras** me-mount `/var/run/docker.sock`, mengaktifkan `LAUNCHPAD_LOCAL_DOCKER=1` di produksi, atau menjalankan container runner eksperimental di VPS produksi. Eksekusi Docker hardened dijalankan hanya di environment lokal/terisolasi.
 - **Tanpa biaya & kredensial produksi:** jangan memakai uang nyata, kredensial pembayaran produksi, atau API AI berbayar tanpa persetujuan eksplisit pemilik.
-- **Komunikasi eksternal:** jangan mengirim email, CV, atau update progres ke `pihak eksternal` sebelum direview dan disetujui pemilik.
+- **Komunikasi eksternal:** jangan mengirim email, CV, atau update progres kepada pihak eksternal sebelum direview dan disetujui pemilik.
 - **Repo aman publik:** jangan pernah menyimpan secret, token, data pribadi/kontak privat, atau path lokal pribadi di berkas yang dilacak git.

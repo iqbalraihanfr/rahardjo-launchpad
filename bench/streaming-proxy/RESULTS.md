@@ -15,6 +15,8 @@ Date: 2026-12-09. Everything below was observed on one machine. No number is pro
 | Runs | 500 requests at concurrency 100 and at concurrency 250. Each proxy is freshly started and warmed up (100 requests at c=20) before each run |
 | RSS | `ps -o rss=` polled about every 100 ms during the run. Peak RSS is the highest sample. Idle RSS is taken after warm-up |
 
+The benchmark ran locally on macOS with Go 1.27.4 and Rust/Cargo 1.100.1. The production [Dockerfile](../../Dockerfile) builds the Linux application with Go 1.26.
+
 Parity check (`run.sh`): both proxies return 401 with no `Authorization` header and with a wrong bearer token. With the right token, both stream byte-identical output (3281 bytes, checked with `cmp`). The upstream timeout is 30 s on both sides. The request body limit is 1 MiB on both sides.
 
 ## Results
