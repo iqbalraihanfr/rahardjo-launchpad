@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alexedwards/scs/pgxstore"
@@ -55,6 +56,8 @@ type Server struct {
 	authLimiter  *RateLimiter
 	mutLimiter   *RateLimiter
 	now          func() time.Time
+	sweepCancel  context.CancelFunc
+	sweepWG      sync.WaitGroup
 }
 
 func New(cfg config.Config, st *store.Store, r runner.Runner, up ai.Upstream) *Server {
@@ -87,7 +90,7 @@ func New(cfg config.Config, st *store.Store, r runner.Runner, up ai.Upstream) *S
 		}
 	}
 
-	return &Server{
+	s := &Server{
 		cfg:          cfg,
 		store:        st,
 		runner:       r,
@@ -99,10 +102,33 @@ func New(cfg config.Config, st *store.Store, r runner.Runner, up ai.Upstream) *S
 		mutLimiter:   mutLim,
 		now:          time.Now,
 	}
+	sweepCtx, sweepCancel := context.WithCancel(context.Background())
+	s.sweepCancel = sweepCancel
+	s.sweepWG.Add(1)
+	go func() {
+		defer s.sweepWG.Done()
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sweepCtx.Done():
+				return
+			case <-ticker.C:
+				cctx, cancel := context.WithTimeout(sweepCtx, 15*time.Second)
+				_ = s.SweepStaleStartingPods(cctx)
+				cancel()
+			}
+		}
+	}()
+	return s
 }
 
 // Close releases background session cleanup goroutines cleanly on shutdown.
 func (s *Server) Close() {
+	if s.sweepCancel != nil {
+		s.sweepCancel()
+	}
+	s.sweepWG.Wait()
 	if s.sessionStore != nil {
 		s.sessionStore.StopCleanup()
 	}
@@ -537,12 +563,32 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to load deployments")
 		return
 	}
-	for i := range deployments {
-		if deployments[i].Runtime == "local-docker" && deployments[i].Status == "running" && s.runner.Mode() == "local-docker" {
-			running, _ := s.runner.Inspect(ctx, deployments[i].ContainerName)
-			if !running {
-				if updated, err := s.store.UpdateDeploymentStatus(ctx, u.ID, deployments[i].ID, "stopped", true); err == nil {
-					deployments[i] = updated
+	runnerOnline := !s.runner.IsReal() || !s.runner.IsBreakerOpen()
+	var inspectNames []string
+	seenNames := make(map[string]bool, runner.MaxInspectBatch)
+	for _, dep := range deployments {
+		if isRealPod(dep) && dep.Status == "running" && dep.ContainerName != "" && !seenNames[dep.ContainerName] {
+			seenNames[dep.ContainerName] = true
+			inspectNames = append(inspectNames, dep.ContainerName)
+			if len(inspectNames) >= runner.MaxInspectBatch {
+				break
+			}
+		}
+	}
+	if len(inspectNames) > 0 && s.runner.IsReal() && !s.runner.IsBreakerOpen() {
+		inspectCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		states, inspectErr := s.runner.InspectBatch(inspectCtx, inspectNames)
+		cancel()
+		if inspectErr != nil {
+			runnerOnline = false
+		} else {
+			for i := range deployments {
+				if isRealPod(deployments[i]) && deployments[i].Status == "running" {
+					if state, found := states[deployments[i].ContainerName]; found && state == runner.InspectAbsent {
+						if updated, err := s.store.UpdateDeploymentStatus(ctx, u.ID, deployments[i].ID, "stopped", true); err == nil {
+							deployments[i] = updated
+						}
+					}
 				}
 			}
 		}
@@ -576,6 +622,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		"config": map[string]any{
 			"appEnv":                s.cfg.AppEnv,
 			"runnerMode":            s.runner.Mode(),
+			"runnerOnline":          runnerOnline,
 			"allowSandboxSimulator": s.cfg.AllowSandboxSimulator,
 			"sumoPodSandbox":        s.cfg.HasSumoPodSandbox(),
 			"liveAIUpstream":        s.cfg.HasLiveAIUpstream(),
@@ -942,6 +989,10 @@ func (s *Server) handleDeployPod(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Template not in allowlist")
 		return
 	}
+	if s.runner.IsReal() && s.runner.IsBreakerOpen() {
+		writeError(w, http.StatusServiceUnavailable, "Container runner offline; try again shortly")
+		return
+	}
 
 	advisor := runner.ComputeSecurityAdvisor(s.cfg.AppEnv, s.runner.Mode())
 	depID := "pod-" + randomHex(6)
@@ -968,22 +1019,58 @@ func (s *Server) handleDeployPod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	startCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
+	startParent := context.WithoutCancel(r.Context())
+	startCtx, cancel := context.WithTimeout(startParent, 12*time.Second)
 	containerName, hardening, err := s.runner.Start(startCtx, u.ID, depID, templateID)
+	cancel()
 	if err != nil {
 		log.Printf("runner start failed (%s): %v", depID, err)
-		_ = s.store.FailAndRefundDeployment(context.Background(), u.ID, depID, newID("ldg"), s.cfg.PodDeployCost, err.Error())
-		writeError(w, http.StatusServiceUnavailable, "Container runtime failed; credits refunded")
+		if s.runner.IsReal() {
+			stopCtx, stopCancel := context.WithTimeout(startParent, 5*time.Second)
+			if bs, ok := s.runner.(bypassBreakerStopper); ok {
+				_ = bs.StopBypassBreaker(stopCtx, u.ID, "launchpad-"+depID)
+			} else {
+				_ = s.runner.Stop(stopCtx, u.ID, "launchpad-"+depID)
+			}
+			stopCancel()
+		}
+		refCtx, refCancel := context.WithTimeout(startParent, 5*time.Second)
+		if refErr := s.store.FailAndRefundDeployment(refCtx, u.ID, depID, newID("ldg"), s.cfg.PodDeployCost, runnerFailureReason(err)); refErr != nil {
+			log.Printf("runner refund failed (%s): %v", depID, refErr)
+		}
+		refCancel()
+		switch {
+		case errors.Is(err, runner.ErrRunnerCapacity):
+			writeError(w, http.StatusTooManyRequests, "Runner capacity limit reached; credits refunded")
+		case errors.Is(err, runner.ErrRunnerRejected):
+			writeError(w, http.StatusBadRequest, "Runner rejected pod specification; credits refunded")
+		default:
+			writeError(w, http.StatusServiceUnavailable, "Container runtime unavailable; credits refunded")
+		}
 		return
 	}
 
 	status := "simulated"
-	if s.runner.Mode() == "local-docker" {
+	if s.runner.IsReal() {
 		status = "running"
 	}
 	hardeningBytes, _ := json.Marshal(hardening)
-	dep, err = s.store.FinalizeDeploymentStart(context.Background(), u.ID, depID, containerName, status, advisor.Score, hardeningBytes)
+	finCtx, finCancel := context.WithTimeout(startParent, 5*time.Second)
+	dep, err = s.store.FinalizeDeploymentStart(finCtx, u.ID, depID, containerName, status, advisor.Score, hardeningBytes)
+	finCancel()
+	if errors.Is(err, store.ErrNotFound) {
+		if s.runner.IsReal() && containerName != "" {
+			stopCtx, stopCancel := context.WithTimeout(startParent, 5*time.Second)
+			if bs, ok := s.runner.(bypassBreakerStopper); ok {
+				_ = bs.StopBypassBreaker(stopCtx, u.ID, containerName)
+			} else {
+				_ = s.runner.Stop(stopCtx, u.ID, containerName)
+			}
+			stopCancel()
+		}
+		writeError(w, http.StatusConflict, "Pod state changed while starting")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to finalize pod state")
 		return
@@ -1008,9 +1095,15 @@ func (s *Server) handleGetPod(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to load pod")
 		return
 	}
-	if dep.Runtime == "local-docker" && dep.Status == "running" && s.runner.Mode() == "local-docker" {
-		running, _ := s.runner.Inspect(r.Context(), dep.ContainerName)
-		if !running {
+	if dep.Status == "starting" {
+		writeError(w, http.StatusConflict, "Pod is still starting; retry shortly")
+		return
+	}
+	if isRealPod(dep) && dep.Status == "running" && s.runner.IsReal() && !s.runner.IsBreakerOpen() && dep.ContainerName != "" {
+		inspectCtx, cancel := context.WithTimeout(r.Context(), 1500*time.Millisecond)
+		states, inspectErr := s.runner.InspectBatch(inspectCtx, []string{dep.ContainerName})
+		cancel()
+		if inspectErr == nil && states[dep.ContainerName] == runner.InspectAbsent {
 			if updated, uErr := s.store.UpdateDeploymentStatus(r.Context(), u.ID, dep.ID, "stopped", true); uErr == nil {
 				dep = updated
 			}
@@ -1033,14 +1126,26 @@ func (s *Server) handlePodLogs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to load pod")
 		return
 	}
+	if dep.Status == "starting" {
+		writeError(w, http.StatusConflict, "Pod is still starting; retry shortly")
+		return
+	}
 	var logsText string
-	if dep.Runtime == "local-docker" && s.runner.Mode() == "local-docker" {
-		logsText, err = s.runner.Logs(r.Context(), dep.ContainerName)
-		if err != nil {
-			logsText = fmt.Sprintf("Container %s is no longer running (%v)", dep.ContainerName, err)
+	if isRealPod(dep) {
+		if !s.runner.IsReal() || s.runner.IsBreakerOpen() {
+			logsText = "Runner sementara offline — log container tidak tersedia saat ini."
+		} else {
+			logsText, err = s.runner.Logs(r.Context(), u.ID, dep.ContainerName)
+			if err != nil {
+				if errors.Is(err, runner.ErrRunnerUnavailable) {
+					logsText = "Runner sementara offline — log container tidak tersedia saat ini."
+				} else {
+					logsText = fmt.Sprintf("Container %s sudah tidak berjalan.", dep.ContainerName)
+				}
+			}
 		}
 	} else {
-		logsText, _ = runner.NewSimulated().Logs(r.Context(), dep.ContainerName)
+		logsText, _ = runner.NewSimulated().Logs(r.Context(), u.ID, dep.ContainerName)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": dep.ID, "status": dep.Status, "logs": logsText})
 }
@@ -1059,10 +1164,24 @@ func (s *Server) handleStopPod(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to load pod")
 		return
 	}
-	if dep.Runtime == "local-docker" && s.runner.Mode() == "local-docker" && dep.ContainerName != "" {
-		if err := s.runner.Stop(r.Context(), dep.ContainerName); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "Failed to stop local container")
-			return
+	if dep.Status == "starting" {
+		writeError(w, http.StatusConflict, "Pod is still starting; retry shortly")
+		return
+	}
+	deferred := false
+	if isRealPod(dep) && dep.ContainerName != "" {
+		if !s.runner.IsReal() || s.runner.IsBreakerOpen() {
+			deferred = true
+		} else if stopErr := s.runner.Stop(r.Context(), u.ID, dep.ContainerName); stopErr != nil {
+			switch {
+			case errors.Is(stopErr, runner.ErrRunnerNotFound):
+				// Container is already absent on runnerd; proceed to mark DB stopped.
+			case errors.Is(stopErr, runner.ErrRunnerRejected):
+				writeError(w, http.StatusBadGateway, "Runner rejected pod stop request")
+				return
+			default:
+				deferred = true
+			}
 		}
 	}
 	dep, err = s.store.UpdateDeploymentStatus(r.Context(), u.ID, dep.ID, "stopped", true)
@@ -1070,7 +1189,58 @@ func (s *Server) handleStopPod(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to update pod status")
 		return
 	}
+	if deferred {
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"deployment": dep,
+			"cleanup":    "deferred",
+		})
+		return
+	}
 	writeJSON(w, http.StatusOK, dep)
+}
+
+// SweepStaleStartingPods cleans up and idempotently refunds deployments stuck in starting beyond 2 minutes.
+func (s *Server) SweepStaleStartingPods(ctx context.Context) error {
+	stale, err := s.store.ListStaleStartingDeployments(ctx, 2*time.Minute, 20)
+	if err != nil {
+		return err
+	}
+	for _, dep := range stale {
+		if isRealPod(dep) && s.runner.IsReal() && !s.runner.IsBreakerOpen() {
+			name := dep.ContainerName
+			if name == "" {
+				name = "launchpad-" + dep.ID
+			}
+			stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_ = s.runner.Stop(stopCtx, dep.UserID, name)
+			cancel()
+		}
+		refCtx, refCancel := context.WithTimeout(ctx, 5*time.Second)
+		_ = s.store.FailAndRefundDeployment(refCtx, dep.UserID, dep.ID, newID("ldg"), dep.CostCredits, "start_timeout")
+		refCancel()
+	}
+	return nil
+}
+
+type bypassBreakerStopper interface {
+	StopBypassBreaker(ctx context.Context, ownerID, containerName string) error
+}
+
+func isRealPod(dep store.Deployment) bool {
+	return dep.Runtime == "local-docker" || dep.Runtime == "remote-docker"
+}
+
+func runnerFailureReason(err error) string {
+	switch {
+	case errors.Is(err, runner.ErrRunnerCapacity):
+		return "runner_capacity"
+	case errors.Is(err, runner.ErrRunnerRejected):
+		return "runner_rejected"
+	case errors.Is(err, runner.ErrRunnerUnavailable):
+		return "runner_unavailable"
+	default:
+		return "runner_start_failed"
+	}
 }
 
 type aiCompletionResult struct {

@@ -847,7 +847,7 @@ func (s *Store) FinalizeDeploymentStart(ctx context.Context, userID, depID, cont
 	err := s.pool.QueryRow(ctx, `
 		UPDATE deployments
 		SET container_name = $1, status = $2, security_score = $3, hardening = $4
-		WHERE id = $5 AND user_id = $6
+		WHERE id = $5 AND user_id = $6 AND status = 'starting'
 		RETURNING id, user_id, name, template, runtime, container_name, status, security_score, hardening, cost_credits, created_at, stopped_at
 	`, containerName, status, securityScore, []byte(hardening), depID, userID).Scan(
 		&out.ID, &out.UserID, &out.Name, &out.Template, &out.Runtime, &out.ContainerName,
@@ -866,10 +866,15 @@ func (s *Store) FailAndRefundDeployment(ctx context.Context, userID, depID, refu
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, `
-		UPDATE deployments SET status = 'failed', stopped_at = NOW() WHERE id = $1 AND user_id = $2
-	`, depID, userID); err != nil {
+	tag, err := tx.Exec(ctx, `
+		UPDATE deployments SET status = 'failed', stopped_at = NOW()
+		WHERE id = $1 AND user_id = $2 AND status = 'starting'
+	`, depID, userID)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return tx.Commit(ctx)
 	}
 
 	if costCredits > 0 {
@@ -888,6 +893,35 @@ func (s *Store) FailAndRefundDeployment(ctx context.Context, userID, depID, refu
 	}
 
 	return tx.Commit(ctx)
+}
+
+// ListStaleStartingDeployments returns starting deployments older than the given duration for recovery cleanup.
+func (s *Store) ListStaleStartingDeployments(ctx context.Context, olderThan time.Duration, limit int) ([]Deployment, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	cutoff := time.Now().Add(-olderThan)
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, name, template, runtime, container_name, status, security_score, hardening, cost_credits, created_at, stopped_at
+		FROM deployments
+		WHERE status = 'starting' AND created_at < $1
+		ORDER BY created_at ASC
+		LIMIT $2
+	`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := []Deployment{}
+	for rows.Next() {
+		var d Deployment
+		if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.Template, &d.Runtime, &d.ContainerName, &d.Status, &d.SecurityScore, &d.Hardening, &d.CostCredits, &d.CreatedAt, &d.StoppedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, d)
+	}
+	return items, rows.Err()
 }
 
 func (s *Store) ListDeployments(ctx context.Context, userID string) ([]Deployment, error) {

@@ -39,8 +39,16 @@ func main() {
 	}
 
 	var podRunner runner.Runner = runner.NewSimulated()
-	if cfg.LocalDocker {
+	switch {
+	case cfg.LocalDocker:
 		podRunner = runner.NewLocalDocker()
+	case cfg.HasRemoteRunner():
+		podRunner = runner.NewRemote(runner.RemoteConfig{
+			BaseURL:              cfg.RemoteRunnerURL,
+			Secret:               cfg.RemoteRunnerSecret,
+			CFAccessClientID:     cfg.RemoteRunnerCFAccessID,
+			CFAccessClientSecret: cfg.RemoteRunnerCFAccessSecret,
+		})
 	}
 
 	var aiUpstream ai.Upstream = &ai.MockUpstream{AllowSimulatedFailure: cfg.AllowSandboxSimulator}

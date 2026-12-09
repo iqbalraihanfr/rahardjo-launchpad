@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
-const SampleImage = "busybox:1.37"
+const SampleImage = PinnedSampleImage
 
 type Template struct {
 	ID          string `json:"id"`
@@ -49,11 +50,14 @@ type SecurityAdvisor struct {
 
 type Runner interface {
 	Mode() string
+	IsReal() bool
+	IsBreakerOpen() bool
 	Templates() []Template
 	Start(ctx context.Context, ownerID, depID, templateID string) (containerName string, hardening HardeningReport, err error)
 	Inspect(ctx context.Context, containerName string) (running bool, err error)
-	Logs(ctx context.Context, containerName string) (string, error)
-	Stop(ctx context.Context, containerName string) error
+	InspectBatch(ctx context.Context, containerNames []string) (map[string]InspectState, error)
+	Logs(ctx context.Context, ownerID, containerName string) (string, error)
+	Stop(ctx context.Context, ownerID, containerName string) error
 }
 
 var allowlistedTemplates = []Template{
@@ -100,8 +104,11 @@ func baseHardening(mode string) HardeningReport {
 func ComputeSecurityAdvisor(appEnv, runnerMode string) SecurityAdvisor {
 	prodIsolated := !(strings.EqualFold(appEnv, "production") && runnerMode == "local-docker")
 	runnerDetail := "Control plane terisolasi dari runtime container."
-	if runnerMode == "local-docker" {
+	switch runnerMode {
+	case "local-docker":
 		runnerDetail = "Container berjalan di host terisolasi dengan batas cgroup dan namespace ketat."
+	case "remote-docker":
+		runnerDetail = "Control plane bebas docker.sock; container berjalan di worker terisolasi via tunnel terotentikasi."
 	}
 
 	checks := []SecurityCheck{
@@ -162,11 +169,13 @@ type SimulatedRunner struct{}
 func NewSimulated() *SimulatedRunner { return &SimulatedRunner{} }
 
 func (r *SimulatedRunner) Mode() string          { return "simulated" }
+func (r *SimulatedRunner) IsReal() bool          { return false }
+func (r *SimulatedRunner) IsBreakerOpen() bool   { return false }
 func (r *SimulatedRunner) Templates() []Template { return append([]Template{}, allowlistedTemplates...) }
 
 func (r *SimulatedRunner) Start(_ context.Context, _, depID, templateID string) (string, HardeningReport, error) {
 	if !IsAllowedTemplate(templateID) {
-		return "", HardeningReport{}, errors.New("template not in allowlist")
+		return "", HardeningReport{}, ErrRunnerRejected
 	}
 	return "sim-" + depID, baseHardening("simulated"), nil
 }
@@ -175,29 +184,197 @@ func (r *SimulatedRunner) Inspect(_ context.Context, _ string) (bool, error) {
 	return false, nil
 }
 
-func (r *SimulatedRunner) Logs(_ context.Context, containerName string) (string, error) {
+func (r *SimulatedRunner) InspectBatch(_ context.Context, containerNames []string) (map[string]InspectState, error) {
+	states := make(map[string]InspectState, len(containerNames))
+	for _, n := range containerNames {
+		states[n] = InspectAbsent
+	}
+	return states, nil
+}
+
+func (r *SimulatedRunner) Logs(_ context.Context, _, containerName string) (string, error) {
 	return fmt.Sprintf("[sandbox] pod=%s\nMode preview sandbox aktif. Hubungkan worker Docker terisolasi untuk stream log container secara langsung.", containerName), nil
 }
 
-func (r *SimulatedRunner) Stop(_ context.Context, _ string) error {
+func (r *SimulatedRunner) Stop(_ context.Context, _, _ string) error {
 	return nil
 }
 
 // LocalDockerRunner launches hardened ephemeral BusyBox pods on a local isolated Docker daemon.
-type LocalDockerRunner struct{}
+type LocalDockerRunner struct {
+	startOnce     sync.Once
+	startSem      chan struct{}
+	Image         string
+	MaxContainers int
+	ExecDocker    func(ctx context.Context, args ...string) ([]byte, error)
+	Now           func() time.Time
+}
 
-func NewLocalDocker() *LocalDockerRunner { return &LocalDockerRunner{} }
+func NewLocalDocker() *LocalDockerRunner {
+	return &LocalDockerRunner{
+		startSem:      make(chan struct{}, 1),
+		Image:         PinnedSampleImage,
+		MaxContainers: GlobalPodCap,
+	}
+}
 
-func (r *LocalDockerRunner) Mode() string { return "local-docker" }
+func (r *LocalDockerRunner) lockStart(ctx context.Context) error {
+	r.startOnce.Do(func() {
+		if r.startSem == nil {
+			r.startSem = make(chan struct{}, 1)
+		}
+	})
+	select {
+	case r.startSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *LocalDockerRunner) unlockStart() {
+	<-r.startSem
+}
+
+func (r *LocalDockerRunner) Mode() string        { return "local-docker" }
+func (r *LocalDockerRunner) IsReal() bool        { return true }
+func (r *LocalDockerRunner) IsBreakerOpen() bool { return false }
 func (r *LocalDockerRunner) Templates() []Template {
 	return append([]Template{}, allowlistedTemplates...)
 }
 
-func (r *LocalDockerRunner) Start(ctx context.Context, ownerID, depID, templateID string) (string, HardeningReport, error) {
-	if !IsAllowedTemplate(templateID) {
-		return "", HardeningReport{}, errors.New("template not in allowlist")
+func (r *LocalDockerRunner) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
 	}
+	return time.Now()
+}
+
+func (r *LocalDockerRunner) image() string {
+	if strings.TrimSpace(r.Image) != "" {
+		return strings.TrimSpace(r.Image)
+	}
+	return PinnedSampleImage
+}
+
+func (r *LocalDockerRunner) maxPods() int {
+	if r.MaxContainers > 0 {
+		return r.MaxContainers
+	}
+	return GlobalPodCap
+}
+
+func (r *LocalDockerRunner) execDocker(ctx context.Context, args ...string) ([]byte, error) {
+	if r.ExecDocker != nil {
+		return r.ExecDocker(ctx, args...)
+	}
+	return exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+}
+
+type inspectedContainer struct {
+	ID             string
+	Running        bool
+	LaunchpadLabel string
+	OwnerLabel     string
+}
+
+func (r *LocalDockerRunner) inspectContainer(ctx context.Context, containerName string) (inspectedContainer, error) {
+	if !ValidateContainerName(containerName) {
+		return inspectedContainer{}, ErrRunnerRejected
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := r.execDocker(
+		cctx,
+		"container", "inspect",
+		"--format", `{{.Id}}	{{.State.Running}}	{{index .Config.Labels "dev.rahardjo.launchpad"}}	{{index .Config.Labels "dev.rahardjo.owner"}}`,
+		containerName,
+	)
+	if err != nil {
+		lower := strings.ToLower(string(out) + " " + err.Error())
+		if strings.Contains(lower, "no such container") || strings.Contains(lower, "no such object") {
+			return inspectedContainer{}, ErrRunnerNotFound
+		}
+		return inspectedContainer{}, ErrRunnerUnavailable
+	}
+	trimmed := strings.TrimRight(string(out), "\r\n")
+	parts := strings.Split(trimmed, "\t")
+	if len(parts) < 3 || strings.TrimSpace(parts[0]) == "" {
+		return inspectedContainer{}, ErrRunnerUnavailable
+	}
+	ownerLabel := ""
+	if len(parts) >= 4 {
+		ownerLabel = strings.TrimSpace(parts[3])
+	}
+	return inspectedContainer{
+		ID:             strings.TrimSpace(parts[0]),
+		Running:        strings.TrimSpace(parts[1]) == "true",
+		LaunchpadLabel: strings.TrimSpace(parts[2]),
+		OwnerLabel:     ownerLabel,
+	}, nil
+}
+
+// VerifyImagePresent verifies that the configured pinned sample image is available locally for --pull=never.
+func (r *LocalDockerRunner) VerifyImagePresent(ctx context.Context) error {
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := r.execDocker(cctx, "image", "inspect", r.image())
+	if err != nil {
+		return fmt.Errorf("image %s unavailable (%v): %s", r.image(), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// CountDemoContainers counts containers currently running with the demo label.
+func (r *LocalDockerRunner) CountDemoContainers(ctx context.Context) (int, error) {
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := r.execDocker(cctx, "ps", "-q", "--filter", "label=dev.rahardjo.launchpad=demo")
+	if err != nil {
+		return 0, ErrRunnerUnavailable
+	}
+	count := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if strings.TrimSpace(line) != "" {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (r *LocalDockerRunner) Start(ctx context.Context, ownerID, depID, templateID string) (string, HardeningReport, error) {
+	if !ValidateDepID(depID) || !ValidateOwnerID(ownerID) || !IsAllowedTemplate(templateID) {
+		return "", HardeningReport{}, ErrRunnerRejected
+	}
+	startCtx, cancel := context.WithTimeout(ctx, 9*time.Second)
+	defer cancel()
+
 	name := "launchpad-" + depID
+
+	if err := r.lockStart(startCtx); err != nil {
+		return "", HardeningReport{}, ErrRunnerUnavailable
+	}
+	defer r.unlockStart()
+
+	existing, err := r.inspectContainer(startCtx, name)
+	if err == nil {
+		if existing.LaunchpadLabel == "demo" && existing.OwnerLabel == ownerID && existing.Running {
+			return name, baseHardening(r.Mode()), nil
+		}
+		return "", HardeningReport{}, ErrRunnerRejected
+	}
+	if !errors.Is(err, ErrRunnerNotFound) {
+		return "", HardeningReport{}, ErrRunnerUnavailable
+	}
+
+	activeCount, err := r.CountDemoContainers(startCtx)
+	if err != nil {
+		return "", HardeningReport{}, err
+	}
+	if activeCount >= r.maxPods() {
+		return "", HardeningReport{}, ErrRunnerCapacity
+	}
+
 	args := []string{
 		"run", "--pull=never", "--rm", "-d",
 		"--label", "dev.rahardjo.launchpad=demo",
@@ -211,7 +388,7 @@ func (r *LocalDockerRunner) Start(ctx context.Context, ownerID, depID, templateI
 		"--pids-limit=16",
 		"--memory=32m",
 		"--cpus=0.10",
-		SampleImage,
+		r.image(),
 	}
 	if templateID == "heartbeat-worker" {
 		args = append(args, "sh", "-c", fmt.Sprintf(`i=0; while [ $i -lt 300 ]; do i=$((i+1)); echo "pod-heartbeat id=%s tick=$i"; sleep 3; done`, depID))
@@ -219,46 +396,169 @@ func (r *LocalDockerRunner) Start(ctx context.Context, ownerID, depID, templateI
 		args = append(args, "sleep", "900")
 	}
 
-	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
-		return "", HardeningReport{}, fmt.Errorf("docker run: %w: %s", err, strings.TrimSpace(string(out)))
+	if out, err := r.execDocker(startCtx, args...); err != nil {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _ = r.execDocker(cleanCtx, "rm", "-f", name)
+		cleanCancel()
+		return "", HardeningReport{}, fmt.Errorf("%w: %s", ErrRunnerUnavailable, strings.TrimSpace(string(out)))
 	}
 
-	running, err := r.Inspect(ctx, name)
-	if err != nil || !running {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = exec.CommandContext(cleanCtx, "docker", "rm", "-f", name).Run()
-		return "", HardeningReport{}, errors.New("container did not report running state")
+	info, err := r.inspectContainer(startCtx, name)
+	if err != nil || !info.Running || info.LaunchpadLabel != "demo" || info.OwnerLabel != ownerID {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		target := name
+		if info.ID != "" {
+			target = info.ID
+		}
+		_, _ = r.execDocker(cleanCtx, "rm", "-f", target)
+		cleanCancel()
+		return "", HardeningReport{}, ErrRunnerUnavailable
 	}
-	return name, baseHardening("local-docker"), nil
+	return name, baseHardening(r.Mode()), nil
 }
 
 func (r *LocalDockerRunner) Inspect(ctx context.Context, containerName string) (bool, error) {
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(cctx, "docker", "inspect", "--format", "{{.State.Running}}", containerName).Output()
+	states, err := r.InspectBatch(ctx, []string{containerName})
 	if err != nil {
-		return false, nil
+		return false, err
 	}
-	return strings.TrimSpace(string(out)) == "true", nil
+	return states[containerName] == InspectRunning, nil
 }
 
-func (r *LocalDockerRunner) Logs(ctx context.Context, containerName string) (string, error) {
+func (r *LocalDockerRunner) InspectBatch(ctx context.Context, containerNames []string) (map[string]InspectState, error) {
+	if len(containerNames) == 0 {
+		return map[string]InspectState{}, nil
+	}
+	if len(containerNames) > MaxInspectBatch {
+		return nil, ErrRunnerRejected
+	}
+	for _, containerName := range containerNames {
+		if !ValidateContainerName(containerName) {
+			return nil, ErrRunnerRejected
+		}
+	}
+
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(cctx, "docker", "logs", "--tail", "25", containerName).CombinedOutput()
+	out, err := r.execDocker(cctx, "ps", "-a", "--filter", "label=dev.rahardjo.launchpad=demo", "--format", "{{.Names}}\t{{.State}}")
 	if err != nil {
-		return "", fmt.Errorf("docker logs: %w: %s", err, strings.TrimSpace(string(out)))
+		return nil, ErrRunnerUnavailable
+	}
+
+	runningSet := make(map[string]bool)
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\r\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 2)
+		if len(parts) == 2 && strings.TrimSpace(parts[1]) == "running" {
+			runningSet[strings.TrimSpace(parts[0])] = true
+		}
+	}
+
+	states := make(map[string]InspectState, len(containerNames))
+	for _, containerName := range containerNames {
+		if runningSet[containerName] {
+			states[containerName] = InspectRunning
+		} else {
+			states[containerName] = InspectAbsent
+		}
+	}
+	return states, nil
+}
+
+func (r *LocalDockerRunner) Logs(ctx context.Context, ownerID, containerName string) (string, error) {
+	if !ValidateContainerName(containerName) || !ValidateOwnerID(ownerID) {
+		return "", ErrRunnerRejected
+	}
+	info, err := r.inspectContainer(ctx, containerName)
+	if err != nil {
+		return "", err
+	}
+	if info.LaunchpadLabel != "demo" || info.OwnerLabel != ownerID {
+		return "", ErrRunnerNotFound
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := r.execDocker(cctx, "logs", "--tail", "25", info.ID)
+	if err != nil {
+		return "", ErrRunnerUnavailable
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-func (r *LocalDockerRunner) Stop(ctx context.Context, containerName string) error {
+func (r *LocalDockerRunner) Stop(ctx context.Context, ownerID, containerName string) error {
+	if !ValidateContainerName(containerName) || !ValidateOwnerID(ownerID) {
+		return ErrRunnerRejected
+	}
+	info, err := r.inspectContainer(ctx, containerName)
+	if err != nil {
+		return err
+	}
+	if info.LaunchpadLabel != "demo" || info.OwnerLabel != ownerID {
+		return ErrRunnerNotFound
+	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(cctx, "docker", "rm", "-f", containerName).CombinedOutput()
-	if err != nil && !strings.Contains(string(out), "No such container") {
-		return fmt.Errorf("docker rm -f: %w: %s", err, strings.TrimSpace(string(out)))
+	out, err := r.execDocker(cctx, "rm", "-f", info.ID)
+	if err != nil {
+		lower := strings.ToLower(string(out) + " " + err.Error())
+		if strings.Contains(lower, "no such container") || strings.Contains(lower, "no such object") {
+			return ErrRunnerNotFound
+		}
+		return ErrRunnerUnavailable
 	}
 	return nil
+}
+
+// ReapExpired removes demo-labelled containers older than maxAge.
+func (r *LocalDockerRunner) ReapExpired(ctx context.Context, maxAge time.Duration) (int, error) {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := r.execDocker(cctx, "ps", "-aq", "--filter", "label=dev.rahardjo.launchpad=demo")
+	if err != nil {
+		return 0, ErrRunnerUnavailable
+	}
+	removed := 0
+	for _, rawID := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		cid := strings.TrimSpace(rawID)
+		if cid == "" {
+			continue
+		}
+		ictx, icancel := context.WithTimeout(ctx, 3*time.Second)
+		metaOut, err := r.execDocker(
+			ictx,
+			"container", "inspect",
+			"--format", `{{.Id}}	{{.Created}}	{{index .Config.Labels "dev.rahardjo.launchpad"}}`,
+			cid,
+		)
+		icancel()
+		if err != nil {
+			continue
+		}
+		parts := strings.Split(strings.TrimSpace(string(metaOut)), "\t")
+		if len(parts) < 3 || strings.TrimSpace(parts[2]) != "demo" {
+			continue
+		}
+		created, err := parseDockerTimestamp(strings.TrimSpace(parts[1]))
+		if err != nil {
+			continue
+		}
+		if r.now().Sub(created) > maxAge {
+			rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
+			_, rmErr := r.execDocker(rctx, "rm", "-f", strings.TrimSpace(parts[0]))
+			rcancel()
+			if rmErr == nil {
+				removed++
+			}
+		}
+	}
+	return removed, nil
+}
+
+func parseDockerTimestamp(raw string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t, nil
+	}
+	return time.Parse(time.RFC3339, raw)
 }

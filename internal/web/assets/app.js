@@ -815,7 +815,9 @@
   function renderPodsView(d) {
     const cfg = d.config;
     $('btnDeployPod').textContent = `Deploy pod (${cfg.podDeployCost} kredit)`;
-    $('podsSub').textContent = 'Kelola pod terisolasi dan pantau standar keamanannya.';
+    $('podsSub').textContent = cfg.runnerMode === 'remote-docker' && cfg.runnerOnline === false
+      ? 'Worker runtime sedang offline sementara — pod berjalan tetap terjaga hingga worker kembali.'
+      : 'Kelola pod terisolasi dan pantau standar keamanannya.';
 
     const sel = $('podTemplate');
     if (sel.options.length === 0) {
@@ -903,12 +905,16 @@
         btnStop.addEventListener('click', () => {
           openConfirm(
             `Hentikan pod "${dep.name}"?`,
-            'Pod akan dihentikan dan container lokal (jika ada) akan dibersihkan.',
+            'Pod akan dihentikan dan container terkait akan dibersihkan.',
             'Hentikan pod',
             async () => {
-              await api(`/api/projects/${encodeURIComponent(dep.id)}/stop`, {});
+              const res = await api(`/api/projects/${encodeURIComponent(dep.id)}/stop`, {});
               await loadDashboard();
-              showToast(`Pod ${dep.name} dihentikan.`);
+              showToast(
+                res && res.cleanup === 'deferred'
+                  ? `Pod ${dep.name} dihentikan; pembersihan container menyusul saat worker online.`
+                  : `Pod ${dep.name} dihentikan.`
+              );
             }
           );
         });

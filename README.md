@@ -52,9 +52,9 @@ docker run -d --name launchpad-pg --memory=512m \
   -p 127.0.0.1:5433:5432 postgres:16-alpine
 ```
 
-Pull BusyBox (only if testing real local Docker Pods):
+Pull BusyBox (only if testing real local Docker Pods or `cmd/runnerd`):
 ```bash
-docker pull busybox:1.37
+docker pull busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 ```
 
 Run the server:

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -11,27 +12,31 @@ import (
 
 // Config holds runtime configuration and safety boundaries for Rahardjo Launchpad.
 type Config struct {
-	Port                    string
-	AppEnv                  string
-	AppOrigin               string
-	DatabaseURL             string
-	WebhookSecret           string
-	AllowSandboxSimulator   bool
-	SumoPodPayBaseURL       string
-	SumoPodPayAPIKey        string
-	SumoPodPayWebhookSecret string
-	SumoPodMinTopup         int64
-	LocalDocker              bool
-	AIUpstreamURL            string
-	AIUpstreamKey            string
-	AIUpstreamModel          string
-	AIUpstreamFallbackModels []string
-	AIReasoningEffort        string
-	PodDeployCost           int64
-	AIRequestCost           int64
-	DisableRateLimit        bool
-	SupabaseURL             string
-	SupabaseAnonKey         string
+	Port                        string
+	AppEnv                      string
+	AppOrigin                   string
+	DatabaseURL                 string
+	WebhookSecret               string
+	AllowSandboxSimulator       bool
+	SumoPodPayBaseURL           string
+	SumoPodPayAPIKey            string
+	SumoPodPayWebhookSecret     string
+	SumoPodMinTopup             int64
+	LocalDocker                 bool
+	RemoteRunnerURL             string
+	RemoteRunnerSecret          string
+	RemoteRunnerCFAccessID      string
+	RemoteRunnerCFAccessSecret  string
+	AIUpstreamURL               string
+	AIUpstreamKey               string
+	AIUpstreamModel             string
+	AIUpstreamFallbackModels    []string
+	AIReasoningEffort           string
+	PodDeployCost               int64
+	AIRequestCost               int64
+	DisableRateLimit            bool
+	SupabaseURL                 string
+	SupabaseAnonKey             string
 }
 
 // Load reads configuration from process environment variables with safe local defaults.
@@ -42,27 +47,31 @@ func Load() Config {
 	origin := strings.TrimRight(envOr("APP_ORIGIN", defaultOrigin), "/")
 
 	return Config{
-		Port:                    port,
-		AppEnv:                  appEnv,
-		AppOrigin:               origin,
-		DatabaseURL:             strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		WebhookSecret:           envOr("WEBHOOK_SECRET", "dev-local-webhook-secret"),
-		AllowSandboxSimulator:   os.Getenv("ALLOW_SANDBOX_SIMULATOR") == "1",
-		SumoPodPayBaseURL:       strings.TrimRight(envOr("SUMOPOD_PAY_BASE_URL", "https://api-pay-sandbox.sumopod.com/api/v1"), "/"),
-		SumoPodPayAPIKey:        strings.TrimSpace(os.Getenv("SUMOPOD_PAY_API_KEY")),
-		SumoPodPayWebhookSecret: strings.TrimSpace(os.Getenv("SUMOPOD_PAY_WEBHOOK_SECRET")),
-		SumoPodMinTopup:         envInt64("SUMOPOD_MIN_TOPUP", 1000),
-		LocalDocker:             os.Getenv("LAUNCHPAD_LOCAL_DOCKER") == "1",
-		AIUpstreamURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("AI_UPSTREAM_URL")), "/"),
-		AIUpstreamKey:            strings.TrimSpace(os.Getenv("AI_UPSTREAM_KEY")),
-		AIUpstreamModel:          envOr("AI_UPSTREAM_MODEL", "gpt-4o-mini"),
-		AIUpstreamFallbackModels: envCSV("AI_UPSTREAM_FALLBACK_MODELS"),
-		AIReasoningEffort:        strings.TrimSpace(os.Getenv("AI_REASONING_EFFORT")),
-		PodDeployCost:           envInt64("POD_DEPLOY_COST", 10),
-		AIRequestCost:           envInt64("AI_REQUEST_COST", 8),
-		DisableRateLimit:        os.Getenv("DISABLE_RATE_LIMIT") == "1",
-		SupabaseURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("SUPABASE_URL")), "/"),
-		SupabaseAnonKey:         strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
+		Port:                       port,
+		AppEnv:                     appEnv,
+		AppOrigin:                  origin,
+		DatabaseURL:                strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		WebhookSecret:              envOr("WEBHOOK_SECRET", "dev-local-webhook-secret"),
+		AllowSandboxSimulator:      os.Getenv("ALLOW_SANDBOX_SIMULATOR") == "1",
+		SumoPodPayBaseURL:          strings.TrimRight(envOr("SUMOPOD_PAY_BASE_URL", "https://api-pay-sandbox.sumopod.com/api/v1"), "/"),
+		SumoPodPayAPIKey:           strings.TrimSpace(os.Getenv("SUMOPOD_PAY_API_KEY")),
+		SumoPodPayWebhookSecret:    strings.TrimSpace(os.Getenv("SUMOPOD_PAY_WEBHOOK_SECRET")),
+		SumoPodMinTopup:            envInt64("SUMOPOD_MIN_TOPUP", 1000),
+		LocalDocker:                os.Getenv("LAUNCHPAD_LOCAL_DOCKER") == "1",
+		RemoteRunnerURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("REMOTE_RUNNER_URL")), "/"),
+		RemoteRunnerSecret:         strings.TrimSpace(os.Getenv("REMOTE_RUNNER_SECRET")),
+		RemoteRunnerCFAccessID:     strings.TrimSpace(os.Getenv("REMOTE_RUNNER_CF_ACCESS_ID")),
+		RemoteRunnerCFAccessSecret: strings.TrimSpace(os.Getenv("REMOTE_RUNNER_CF_ACCESS_SECRET")),
+		AIUpstreamURL:              strings.TrimRight(strings.TrimSpace(os.Getenv("AI_UPSTREAM_URL")), "/"),
+		AIUpstreamKey:              strings.TrimSpace(os.Getenv("AI_UPSTREAM_KEY")),
+		AIUpstreamModel:            envOr("AI_UPSTREAM_MODEL", "gpt-4o-mini"),
+		AIUpstreamFallbackModels:   envCSV("AI_UPSTREAM_FALLBACK_MODELS"),
+		AIReasoningEffort:          strings.TrimSpace(os.Getenv("AI_REASONING_EFFORT")),
+		PodDeployCost:              envInt64("POD_DEPLOY_COST", 10),
+		AIRequestCost:              envInt64("AI_REQUEST_COST", 8),
+		DisableRateLimit:           os.Getenv("DISABLE_RATE_LIMIT") == "1",
+		SupabaseURL:                strings.TrimRight(strings.TrimSpace(os.Getenv("SUPABASE_URL")), "/"),
+		SupabaseAnonKey:            strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 	}
 }
 
@@ -71,12 +80,43 @@ func (c Config) Validate() error {
 	if c.IsProduction() && c.LocalDocker {
 		return errors.New("LAUNCHPAD_LOCAL_DOCKER=1 is forbidden in production")
 	}
+	if c.LocalDocker && c.RemoteRunnerURL != "" {
+		return errors.New("LAUNCHPAD_LOCAL_DOCKER and REMOTE_RUNNER_URL cannot both be enabled")
+	}
+	if c.RemoteRunnerSecret != "" && c.RemoteRunnerURL == "" {
+		return errors.New("REMOTE_RUNNER_SECRET requires REMOTE_RUNNER_URL")
+	}
+	if (c.RemoteRunnerCFAccessID == "") != (c.RemoteRunnerCFAccessSecret == "") {
+		return errors.New("REMOTE_RUNNER_CF_ACCESS_ID and REMOTE_RUNNER_CF_ACCESS_SECRET must both be set or both empty")
+	}
 	if strings.TrimSpace(c.DatabaseURL) == "" {
 		return errors.New("DATABASE_URL is required")
 	}
 	u, err := url.Parse(c.AppOrigin)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("invalid APP_ORIGIN: %q", c.AppOrigin)
+	}
+	if c.RemoteRunnerURL != "" {
+		if len(c.RemoteRunnerSecret) < 32 {
+			return errors.New("REMOTE_RUNNER_SECRET must be at least 32 bytes")
+		}
+		if c.WebhookSecret != "" && c.RemoteRunnerSecret == c.WebhookSecret {
+			return errors.New("REMOTE_RUNNER_SECRET must differ from WEBHOOK_SECRET")
+		}
+		ru, err := url.Parse(c.RemoteRunnerURL)
+		if err != nil || ru.Host == "" || ru.User != nil || (ru.Path != "" && ru.Path != "/") || ru.RawQuery != "" || ru.Fragment != "" {
+			return errors.New("REMOTE_RUNNER_URL must be an origin URL without path, query, fragment, or userinfo")
+		}
+		if c.IsProduction() {
+			if ru.Scheme != "https" {
+				return errors.New("REMOTE_RUNNER_URL must use https in production")
+			}
+			if strings.EqualFold(ru.Hostname(), u.Hostname()) {
+				return errors.New("REMOTE_RUNNER_URL host must differ from APP_ORIGIN")
+			}
+		} else if ru.Scheme != "https" && !(ru.Scheme == "http" && isLoopbackHostname(ru.Hostname())) {
+			return errors.New("REMOTE_RUNNER_URL must use https or loopback http in development")
+		}
 	}
 	if c.PodDeployCost < 0 {
 		return errors.New("POD_DEPLOY_COST must be >= 0")
@@ -85,6 +125,14 @@ func (c Config) Validate() error {
 		return errors.New("AI_REQUEST_COST must be > 0")
 	}
 	return nil
+}
+
+func isLoopbackHostname(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // IsProduction reports whether APP_ENV is production.
@@ -133,6 +181,11 @@ func (c Config) HasLiveAIUpstream() bool {
 // HasSupabaseAuth reports whether Supabase Auth PKCE Google OAuth is configured.
 func (c Config) HasSupabaseAuth() bool {
 	return c.SupabaseURL != "" && c.SupabaseAnonKey != ""
+}
+
+// HasRemoteRunner reports whether an external HMAC-authenticated runnerd worker is configured.
+func (c Config) HasRemoteRunner() bool {
+	return c.RemoteRunnerURL != "" && len(c.RemoteRunnerSecret) >= 32
 }
 
 // EffectiveReasoningEffort returns the configured reasoning effort, defaulting to "low" for Google AI Studio.
