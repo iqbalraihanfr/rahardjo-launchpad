@@ -11,6 +11,93 @@
     ai: 'AI & API Key',
   };
 
+  // Static dictionary: never render arbitrary ?authError= text from the URL.
+  const AUTH_ERROR_TEXT = {
+    google_disabled: 'Login Google belum diaktifkan. Gunakan username dan password.',
+    google_denied: 'Login Google dibatalkan. Silakan coba lagi atau gunakan username dan password.',
+    pkce_invalid: 'Sesi login Google kedaluwarsa. Silakan mulai lagi.',
+    google_verify_failed: 'Verifikasi akun Google gagal. Silakan coba lagi.',
+    account_save_failed: 'Akun Google belum dapat disimpan. Silakan coba lagi sebentar lagi.',
+    session_failed: 'Sesi belum dapat dibuat. Silakan coba masuk lagi.',
+  };
+  const AUTH_ERROR_GENERIC = 'Login belum berhasil. Silakan coba lagi atau gunakan username dan password.';
+  const KIND_LABEL = {
+    starter_grant: 'Kredit awal',
+    topup: 'Top-up',
+    pod_deploy: 'Deploy pod',
+    pod_refund: 'Refund pod',
+    ai_reserve: 'Reservasi AI',
+    ai_settle: 'Pemakaian AI',
+    ai_settle_refund: 'Pengembalian selisih AI',
+    ai_refund: 'Refund AI',
+  };
+  const PROVIDER_LABEL = { sumopod: 'SumoPod QRIS', sandbox: 'Sandbox' };
+  const POD_STATUS_LABEL = {
+    running: 'Berjalan',
+    starting: 'Memulai',
+    stopped: 'Dihentikan',
+    failed: 'Gagal',
+    simulated: 'Sandbox',
+  };
+  const POD_STATUS_TONE = {
+    running: 'green', starting: 'amber', stopped: 'neutral', failed: 'red', simulated: 'blue',
+  };
+  const LOW_BALANCE_TEXT = 'Saldo tidak cukup — isi saldo di menu Saldo & Pembayaran';
+
+  // Ordered [pattern, Indonesian text]; first match wins.
+  const API_ERROR_RULES = [
+    [/^Username already exists/i, 'Username sudah dipakai. Pilih username lain.'],
+    [/^Invalid username or password/i, 'Username atau password salah.'],
+    [/^Username must be/i, 'Username harus 3 sampai 24 huruf kecil, angka, atau tanda hubung.'],
+    [/^Password must be/i, 'Password harus 8 sampai 72 karakter.'],
+    [/^Pod name/i, 'Nama pod harus 3 sampai 24 huruf kecil, angka, atau tanda hubung.'],
+    [/^Insufficient.*deploy pod/i, 'Saldo tidak cukup untuk deploy pod. Isi saldo terlebih dahulu.'],
+    [/^Insufficient/i, 'Saldo tidak cukup untuk menjalankan permintaan ini.'],
+    [/^API key budget limit exceeded/i, 'Batas kredit API key terlampaui. Naikkan batas atau gunakan key lain.'],
+    [/^Runner capacity limit reached/i, 'Kapasitas worker penuh; kredit dikembalikan. Coba lagi nanti.'],
+    [/^Container runner offline/i, 'Worker pod sedang offline. Coba lagi sebentar lagi.'],
+    [/^Container runtime unavailable/i, 'Runtime container tidak tersedia; kredit dikembalikan.'],
+    [/^Runner rejected pod stop/i, 'Worker menolak permintaan menghentikan pod. Coba lagi nanti.'],
+    [/^Runner rejected pod spec/i, 'Worker menolak spesifikasi pod; kredit dikembalikan.'],
+    [/^Unsupported model/i, 'Model tidak didukung.'],
+    [/^Too many auth attempts/i, 'Terlalu banyak percobaan masuk. Tunggu sebentar lalu coba lagi.'],
+    [/^Rate limit exceeded/i, 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.'],
+    [/^SumoPod Sandbox rejected payment/i, 'SumoPod Sandbox menolak pembuatan pembayaran. Coba lagi nanti.'],
+    [/^Top-up amount must be between (\d+) and (\d+)/i, (m) =>
+      `Nominal top-up harus antara ${Number(m[1]).toLocaleString('id-ID')} dan ${Number(m[2]).toLocaleString('id-ID')} kredit.`],
+    [/^Template not in allowlist/i, 'Template pod tidak tersedia.'],
+    [/^Demo limit: max (\d+) active pods/i, (m) => `Batas demo: maksimal ${m[1]} pod aktif per akun.`],
+    [/^Pod is still starting/i, 'Pod masih dimulai; coba lagi sebentar lagi.'],
+    [/^Pod state changed/i, 'Status pod berubah saat dimulai. Muat ulang lalu coba lagi.'],
+    [/^(Authentication required|Session expired)/i, 'Sesi berakhir. Silakan masuk lagi.'],
+    [/^(Invalid or revoked API key|Empty API key|Missing Authorization)/i, 'API key tidak valid atau sudah dicabut.'],
+    [/^(Origin|Host) not allowed/i, 'Permintaan ditolak karena asal tidak diizinkan.'],
+    [/^Order not found/i, 'Order tidak ditemukan.'],
+    [/^Pod not found/i, 'Pod tidak ditemukan.'],
+    [/^API key not found/i, 'API key tidak ditemukan.'],
+    [/^Amount mismatch/i, 'Nominal pembayaran tidak sesuai.'],
+    [/^Sandbox simulator is disabled/i, 'Simulator sandbox tidak aktif.'],
+    [/^Only local sandbox/i, 'Hanya order sandbox lokal yang dapat dikonfirmasi lewat simulator.'],
+    [/^Invalid API key parameters/i, 'Parameter API key tidak valid.'],
+    [/^(Invalid JSON|Trailing JSON|Invalid webhook)/i, 'Format permintaan tidak valid.'],
+    [/simulated upstream|^upstream \d+/i, 'Layanan AI upstream bermasalah; kredit dikembalikan otomatis.'],
+    [/^(Failed to fetch|NetworkError|Load failed)/i, 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.'],
+  ];
+
+  function translateApiError(status, msg) {
+    const text = String(msg || '').trim();
+    for (const [re, out] of API_ERROR_RULES) {
+      const m = re.exec(text);
+      if (m) return typeof out === 'function' ? out(m) : out;
+    }
+    if (status === 0) return 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.';
+    if (status === 401) return 'Sesi berakhir. Silakan masuk lagi.';
+    if (status === 402) return 'Saldo tidak cukup untuk menjalankan permintaan ini.';
+    if (status === 429) return 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.';
+    if (status >= 500) return 'Terjadi gangguan pada server. Silakan coba lagi sebentar lagi.';
+    return 'Permintaan tidak dapat diproses. Periksa input lalu coba lagi.';
+  }
+
   let state = {
     view: 'overview',
     authMode: 'login',
@@ -27,6 +114,7 @@
     lastFocused: null,
     toastTimer: null,
     lastAIReplyText: '',
+    starterCredits: 0,
   };
 
   /* ---------------- Helpers ---------------- */
@@ -61,11 +149,21 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         };
-    const res = await fetch(path, opts);
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch (e) {
+      const err = new Error(translateApiError(0, ''));
+      err.status = 0;
+      err.network = true;
+      err.payload = {};
+      throw err;
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const err = new Error(data.error || `HTTP ${res.status}`);
+      const err = new Error(translateApiError(res.status, data.error));
       err.status = res.status;
+      err.rawMessage = data.error || '';
       err.payload = data;
       throw err;
     }
@@ -135,7 +233,7 @@
     return span;
   }
 
-  function emptyStateEl(line1, line2) {
+  function emptyStateEl(line1, line2, actionLabel, onAction) {
     const box = document.createElement('div');
     box.className = 'empty-panel';
     const p1 = document.createElement('p');
@@ -144,7 +242,25 @@
     p2.className = 'meta';
     p2.textContent = line2;
     box.append(p1, p2);
+    if (actionLabel && typeof onAction === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-secondary';
+      btn.textContent = actionLabel;
+      btn.addEventListener('click', onAction);
+      box.appendChild(btn);
+    }
     return box;
+  }
+
+  function currentBalance() {
+    return state.dashboard && state.dashboard.user ? state.dashboard.user.balance : 0;
+  }
+
+  function goTopup() {
+    navigate('billing');
+    const inp = $('topupAmount');
+    if (inp) inp.focus();
   }
 
   function setFieldError(inputId, errId, msg) {
@@ -174,7 +290,30 @@
     $('authPass').setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
     setFieldError('authUser', 'authUserErr', '');
     setFieldError('authPass', 'authPassErr', '');
+    clearAuthError();
+    updateStarterHint();
+  }
+
+  function showAuthError(msg, withRetry = false) {
+    $('authFormErr').textContent = msg;
+    $('authFormErr').hidden = false;
+    $('btnRetryBoot').hidden = !withRetry;
+  }
+
+  function clearAuthError() {
     $('authFormErr').hidden = true;
+    $('btnRetryBoot').hidden = true;
+  }
+
+  function updateStarterHint() {
+    const n = state.starterCredits;
+    const hint = $('authStarterHint');
+    if (state.authMode === 'register' && n > 0) {
+      hint.textContent = `Akun baru otomatis mendapat ${n.toLocaleString('id-ID')} kredit awal untuk mencoba Pod dan AI Gateway.`;
+      hint.hidden = false;
+    } else {
+      hint.hidden = true;
+    }
   }
 
   document.querySelectorAll('[data-auth-mode]').forEach((b) => {
@@ -187,6 +326,8 @@
     try {
       const h = await api('/healthz');
       const showGoogle = Boolean(h && h.googleAuth);
+      state.starterCredits = Math.max(0, Number(h && h.starterCredits) || 0);
+      updateStarterHint();
       if (googleBtn && divider) {
         googleBtn.hidden = !showGoogle;
         divider.hidden = !showGoogle;
@@ -198,6 +339,21 @@
       }
     }
   }
+
+  function resetGoogleBtn() {
+    const btn = $('btnGoogleAuth');
+    btn.disabled = false;
+    const lbl = btn.querySelector('span');
+    if (lbl) lbl.textContent = 'Lanjutkan dengan Google';
+  }
+  // Returning via browser back/bfcache would leave the button stuck on "Mengarahkan…".
+  window.addEventListener('pageshow', resetGoogleBtn);
+
+  $('btnRetryBoot').addEventListener('click', () => {
+    clearAuthError();
+    loadDashboard().catch(() => {});
+    loadPublicHealth();
+  });
 
   $('btnGoogleAuth').addEventListener('click', () => {
     const btn = $('btnGoogleAuth');
@@ -213,7 +369,7 @@
     const password = $('authPass').value;
     setFieldError('authUser', 'authUserErr', '');
     setFieldError('authPass', 'authPassErr', '');
-    $('authFormErr').hidden = true;
+    clearAuthError();
 
     let invalid = false;
     if (!SLUG_RE.test(username)) {
@@ -232,14 +388,17 @@
     const endpoint = state.authMode === 'register' ? '/api/register' : '/api/login';
     const busyText = state.authMode === 'register' ? 'Membuat akun…' : 'Memasuki konsol…';
     try {
-      await withBusy($('authSubmitBtn'), busyText, () =>
+      const res = await withBusy($('authSubmitBtn'), busyText, () =>
         api(endpoint, { username, password })
       );
+      // Silently keep the new key so API snippets prefill; no reveal modal here.
+      if (state.authMode === 'register' && res && typeof res.apiKey === 'string') {
+        state.revealedKey = res.apiKey;
+      }
       $('authPass').value = '';
-      await loadDashboard();
+      await loadDashboard().catch(() => {});
     } catch (err) {
-      $('authFormErr').textContent = err.message;
-      $('authFormErr').hidden = false;
+      showAuthError(err.message);
     }
   });
 
@@ -407,7 +566,7 @@
     state.lastFocused = document.activeElement;
     state.drawerPodId = dep.id;
     $('drawerPodTitle').textContent = `Log pod: ${dep.name}`;
-    $('drawerPodMeta').textContent = `Template ${dep.template} · Status ${dep.status} · ID ${dep.id}`;
+    $('drawerPodMeta').textContent = `Template ${dep.template} · Status ${POD_STATUS_LABEL[dep.status] || dep.status} · ID ${dep.id}`;
 
     const factsBox = $('drawerHardeningFacts');
     factsBox.replaceChildren();
@@ -560,6 +719,10 @@
       nextDesc = 'Jalankan pod baru atau kirim request ke /v1/chat/completions.';
     }
 
+    const usedAI = (d.ledger || []).some((l) => l.kind === 'ai_settle');
+    const usedPod = (d.ledger || []).some((l) => l.kind === 'pod_deploy');
+    $('quickGuide').hidden = (d.deployments || []).length > 0 || usedAI || usedPod;
+
     $('overviewPrimaryBtn').textContent = nextLabel;
     $('overviewPrimaryBtn').onclick = () => navigate(nextView);
     $('nextStepTitle').textContent = nextTitle;
@@ -575,7 +738,9 @@
 
   function buildLedgerTable(rows) {
     if (!rows || rows.length === 0) {
-      return emptyStateEl('Belum ada transaksi.', 'Isi saldo untuk mulai menggunakan pod dan AI gateway.');
+      return currentBalance() <= 0
+        ? emptyStateEl('Belum ada transaksi.', 'Isi saldo untuk mulai menggunakan pod dan AI gateway.', 'Isi saldo', goTopup)
+        : emptyStateEl('Belum ada transaksi.', 'Transaksi akan muncul setelah Anda memakai pod atau AI gateway.');
     }
     const wrap = document.createElement('div');
     wrap.className = 'table-wrap';
@@ -588,7 +753,7 @@
         tr.className = 'row-flash';
       }
       const td1 = document.createElement('td');
-      td1.textContent = e.kind;
+      td1.textContent = KIND_LABEL[e.kind] || e.kind;
       const td2 = document.createElement('td');
       td2.textContent = (e.delta > 0 ? '+' : '') + e.delta;
       td2.className = e.delta >= 0 ? 'delta-pos' : 'delta-neg';
@@ -694,6 +859,7 @@
         $('checkoutQRBox').hidden = true;
       }
 
+      $('checkoutSandboxNote').hidden = !(activeOrder.provider === 'sumopod' && !isPaid);
       $('simulatorControls').hidden = !(cfg.allowSandboxSimulator && activeOrder.provider === 'sandbox');
     }
 
@@ -703,7 +869,9 @@
 
   function buildPaymentsTable(rows) {
     if (!rows || rows.length === 0) {
-      return emptyStateEl('Belum ada order pembayaran.', 'Buat order top-up di atas untuk mendapatkan tautan pembayaran.');
+      return currentBalance() <= 0
+        ? emptyStateEl('Belum ada order pembayaran.', 'Buat order top-up di atas untuk mendapatkan tautan pembayaran.', 'Isi saldo', goTopup)
+        : emptyStateEl('Belum ada order pembayaran.', 'Buat order top-up di atas untuk mendapatkan tautan pembayaran.');
     }
     const wrap = document.createElement('div');
     wrap.className = 'table-wrap';
@@ -716,7 +884,7 @@
       td1.className = 'mono';
       td1.textContent = p.orderId;
       const td2 = document.createElement('td');
-      td2.textContent = p.provider;
+      td2.textContent = PROVIDER_LABEL[p.provider] || p.provider;
       const td3 = document.createElement('td');
       td3.textContent = formatCredits(p.amount);
       const td4 = document.createElement('td');
@@ -821,8 +989,16 @@
 
   function renderPodsView(d) {
     const cfg = d.config;
-    $('btnDeployPod').textContent = `Deploy pod (${cfg.podDeployCost} kredit)`;
-    $('podsSub').textContent = cfg.runnerMode === 'remote-docker' && cfg.runnerOnline === false
+    const offline = cfg.runnerMode === 'remote-docker' && cfg.runnerOnline === false;
+    const lowPodCredit = d.user.balance < cfg.podDeployCost;
+    $('podsOfflineNotice').hidden = !offline;
+    $('btnDeployPod').disabled = offline;
+    $('btnDeployPod').textContent = offline ? 'Worker pod sedang offline' : `Deploy pod (${cfg.podDeployCost} kredit)`;
+    $('btnPodTopup').hidden = !lowPodCredit;
+    $('podsDeployDesc').textContent = lowPodCredit
+      ? `Saldo belum cukup: deploy pod butuh ${cfg.podDeployCost} kredit. Isi saldo terlebih dahulu.`
+      : 'Biaya per deploy dipotong dari saldo; otomatis dikembalikan jika deploy gagal.';
+    $('podsSub').textContent = offline
       ? 'Worker runtime sedang offline sementara — pod berjalan tetap terjaga hingga worker kembali.'
       : 'Kelola pod terisolasi dan pantau standar keamanannya.';
 
@@ -836,7 +1012,7 @@
       }
     }
 
-    $('podsTableContainer').replaceChildren(buildPodsTable(d.deployments || []));
+    $('podsTableContainer').replaceChildren(buildPodsTable(d.deployments || [], offline));
 
     const sec = d.securityAdvisor || {};
     const checks = sec.checks || [];
@@ -864,9 +1040,11 @@
     }
   }
 
-  function buildPodsTable(rows) {
+  function buildPodsTable(rows, offline) {
     if (!rows || rows.length === 0) {
-      return emptyStateEl('Belum ada pod aktif.', 'Pilih template di atas untuk mendeploy pod pertama Anda.');
+      return currentBalance() <= 0
+        ? emptyStateEl('Belum ada pod aktif.', 'Isi saldo dahulu, lalu deploy pod pertama Anda.', 'Isi saldo', goTopup)
+        : emptyStateEl('Belum ada pod aktif.', 'Pilih template di atas untuk mendeploy pod pertama Anda.');
     }
     const wrap = document.createElement('div');
     wrap.className = 'table-wrap';
@@ -883,13 +1061,32 @@
       td1.textContent = dep.name;
       const td2 = document.createElement('td');
       td2.textContent = dep.template;
+      const hd = dep.hardening || {};
+      const chipTexts = [
+        hd.readOnlyRootfs ? 'read-only' : null,
+        hd.capDropAll ? 'cap-drop' : null,
+        hd.networkMode ? `net=${hd.networkMode}` : null,
+      ].filter(Boolean);
+      if (chipTexts.length) {
+        const chips = document.createElement('div');
+        chips.className = 'pod-chips';
+        chipTexts.forEach((t) => {
+          const chip = document.createElement('span');
+          chip.className = 'badge';
+          chip.textContent = t;
+          chips.appendChild(chip);
+        });
+        td2.appendChild(chips);
+      }
       const td3 = document.createElement('td');
       td3.appendChild(
-        dep.status === 'running'
-          ? statusLabelEl('Berjalan', 'green', true)
-          : dep.status === 'simulated'
-            ? statusLabelEl('Sandbox', 'blue', false)
-            : statusLabelEl(dep.status, 'neutral', false)
+        offline && dep.status === 'running'
+          ? statusLabelEl('Worker offline', 'amber', false)
+          : statusLabelEl(
+              POD_STATUS_LABEL[dep.status] || dep.status,
+              POD_STATUS_TONE[dep.status] || 'neutral',
+              dep.status === 'running'
+            )
       );
       const td4 = document.createElement('td');
       td4.textContent = formatCredits(dep.costCredits);
@@ -951,9 +1148,10 @@
         api('/api/projects', { name, template: $('podTemplate').value })
       );
       await loadDashboard();
-      showToast(`Pod ${res.deployment.name} berstatus ${res.deployment.status}.`);
+      showToast(`Pod ${res.deployment.name} berstatus ${POD_STATUS_LABEL[res.deployment.status] || res.deployment.status}.`);
     } catch (err) {
       setFieldError('podName', 'podNameErr', err.message);
+      loadDashboard().catch(() => {});
     }
   });
 
@@ -962,7 +1160,11 @@
     const cfg = d.config;
     const modelName = cfg.aiModel || 'gpt-4o-mini';
     $('aiActiveBadge').textContent = `Model: ${modelName}`;
-    $('aiModelSubtitle').textContent = `Biaya menyesuaikan pemakaian token (batas reservasi ${cfg.aiRequestCost} kredit/request).`;
+    const lowAICredit = d.user.balance < cfg.aiRequestCost;
+    $('aiModelSubtitle').textContent = lowAICredit
+      ? `Saldo belum cukup: request AI butuh minimal ${cfg.aiRequestCost} kredit. Isi saldo terlebih dahulu.`
+      : `Biaya menyesuaikan pemakaian token (batas reservasi ${cfg.aiRequestCost} kredit/request).`;
+    $('btnAITopup').hidden = !lowAICredit;
     $('btnSendAI').textContent = `Kirim prompt (maks ${cfg.aiRequestCost} kredit)`;
     $('btnTestRefund').hidden = !cfg.allowSandboxSimulator;
 
@@ -972,7 +1174,7 @@
 
   function buildKeysTable(rows) {
     if (!rows || rows.length === 0) {
-      return emptyStateEl('Belum ada API key.', 'Buat API key baru untuk memanggil endpoint /v1/chat/completions.');
+      return emptyStateEl('Belum ada API key.', 'Buat API key baru untuk memanggil endpoint /v1/chat/completions.', 'Buat API key', openCreateKeyModal);
     }
     const wrap = document.createElement('div');
     wrap.className = 'table-wrap';
@@ -1076,12 +1278,15 @@
       await loadDashboard();
     } catch (err) {
       const bal = err.payload && typeof err.payload.balance === 'number' ? err.payload.balance : null;
+      // Show the translated error once (output); the receipt bar carries different context.
       $('aiOutput').textContent = err.message;
       $('btnCopyAIReply').hidden = true;
       if (err.payload && err.payload.refunded && bal !== null) {
         setAIReceipt(['Permintaan gagal', '0 kredit ditagih', `saldo tetap ${formatCredits(bal)}`]);
+      } else if (err.status === 402) {
+        setAIReceipt(['Permintaan dibatalkan', LOW_BALANCE_TEXT]);
       } else {
-        setAIReceipt([err.message]);
+        setAIReceipt(['Permintaan dibatalkan', '0 kredit ditagih']);
       }
       await loadDashboard().catch(() => {});
     }
@@ -1105,6 +1310,17 @@
   });
 
   copyWithFeedback($('btnCopyAIReply'), () => state.lastAIReplyText);
+  $('btnPodTopup').addEventListener('click', goTopup);
+  $('btnAITopup').addEventListener('click', goTopup);
+
+  copyWithFeedback($('btnCopyAICurl'), () => {
+    const prompt = $('aiPrompt').value.trim();
+    if (!prompt) return '';
+    const model = (state.dashboard && state.dashboard.config && state.dashboard.config.aiModel) || 'gpt-4o-mini';
+    const key = state.revealedKey || 'sk-rlp-YOUR_KEY';
+    const body = JSON.stringify({ model, messages: [{ role: 'user', content: prompt }] }).replace(/'/g, "'\\''");
+    return `curl ${window.location.origin}/v1/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${key}" \\\n  -d '${body}'`;
+  });
 
   function renderSnippet() {
     const origin = window.location.origin;
@@ -1159,10 +1375,26 @@ print(res.choices[0].message.content)`;
         loadPublicHealth();
         return;
       }
-      showNotice(err.message, 'Gagal memuat dashboard');
+      if (state.dashboard) {
+        // Already signed in: keep the console, just surface the failure.
+        showNotice(err.message, 'Gagal memuat dashboard');
+      } else {
+        // Cold boot: never leave a blank screen; offer a retry from the auth view.
+        stopPolling();
+        $('consoleView').hidden = true;
+        $('authView').hidden = false;
+        showAuthError(
+          err.network
+            ? 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.'
+            : 'Layanan sedang memulai atau belum siap. Tunggu sebentar lalu coba lagi.',
+          true
+        );
+        loadPublicHealth();
+      }
       throw err;
     }
 
+    clearAuthError();
     state.dashboard = d;
     $('authView').hidden = true;
     $('consoleView').hidden = false;
@@ -1173,10 +1405,11 @@ print(res.choices[0].message.content)`;
   (() => {
     try {
       const sp = new URLSearchParams(window.location.search);
-      const errMsg = sp.get('authError');
-      if (errMsg && $('authFormErr')) {
-        $('authFormErr').textContent = errMsg;
-        $('authFormErr').hidden = false;
+      const errCode = sp.get('authError');
+      if (errCode !== null && $('authFormErr')) {
+        showAuthError(Object.prototype.hasOwnProperty.call(AUTH_ERROR_TEXT, errCode)
+          ? AUTH_ERROR_TEXT[errCode]
+          : AUTH_ERROR_GENERIC);
         sp.delete('authError');
         const nextUrl = window.location.pathname + (sp.toString() ? `?${sp.toString()}` : '') + (window.location.hash || '');
         window.history.replaceState({}, '', nextUrl);

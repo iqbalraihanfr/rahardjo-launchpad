@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Rahardjo Launchpad</title>
+<meta name="description" content="Platform cloud mini dengan sandbox pembayaran QRIS, pod terisolasi, dan gateway AI OpenAI-compatible.">
+<meta property="og:title" content="Rahardjo Launchpad">
+<meta property="og:description" content="Platform cloud mini dengan sandbox pembayaran QRIS, pod terisolasi, dan gateway AI OpenAI-compatible.">
+<meta property="og:type" content="website">
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/styles.css">
 <script src="/assets/theme.js"></script>
 <script defer src="/assets/qr.js"></script>
@@ -31,19 +36,17 @@
       <p class="auth-sub">Deploy pod, isi saldo, dan akses AI gateway dalam satu konsol.</p>
     </div>
 
-    <button type="button" class="btn oauth-btn" id="btnGoogleAuth" hidden>
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
-      <span>Lanjutkan dengan Google</span>
-    </button>
-
-    <div class="auth-divider" id="authOAuthDivider" hidden>
-      <span>atau</span>
+    <div class="auth-err-row">
+      <p class="field-error" id="authFormErr" role="alert" hidden></p>
+      <button type="button" class="btn btn-secondary btn-inline" id="btnRetryBoot" hidden>Coba lagi</button>
     </div>
 
     <div class="seg-track full" role="radiogroup" aria-label="Mode autentikasi" id="authModeTrack">
       <button type="button" class="seg-opt" role="radio" aria-checked="true" data-auth-mode="login">Masuk</button>
       <button type="button" class="seg-opt" role="radio" aria-checked="false" data-auth-mode="register">Buat akun</button>
     </div>
+
+    <p class="field-help auth-starter-hint" id="authStarterHint" hidden></p>
 
     <form id="authForm" novalidate>
       <div class="field">
@@ -57,15 +60,25 @@
         <input id="authPass" name="password" type="password" maxlength="72" autocomplete="current-password" placeholder="Minimal 8 karakter" required>
         <p class="field-error" id="authPassErr" role="alert" hidden></p>
       </div>
-      <p class="field-error" id="authFormErr" role="alert" hidden></p>
       <div class="form-actions form-actions-full">
         <button type="submit" class="btn btn-primary" id="authSubmitBtn">Masuk</button>
       </div>
     </form>
+
+    <div class="auth-divider" id="authOAuthDivider" hidden>
+      <span>atau</span>
+    </div>
+
+    <button type="button" class="btn oauth-btn" id="btnGoogleAuth" hidden>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
+      <span>Lanjutkan dengan Google</span>
+    </button>
   </main>
 
   <footer class="auth-footnote" id="authFootnote">
     <span>© Rahardjo Launchpad</span>
+    <a href="https://github.com/iqbalraihanfr/rahardjo-launchpad" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <span>Mode Sandbox · Bukan pembayaran uang nyata</span>
   </footer>
 </div>
 
@@ -188,6 +201,15 @@
           <button type="button" class="btn btn-secondary" id="nextStepSecondaryBtn">Buka halaman</button>
         </div>
 
+        <article id="quickGuide" class="card surface-raised quick-guide" aria-labelledby="quickGuideTitle" hidden>
+          <h2 class="card-title" id="quickGuideTitle">Panduan cepat</h2>
+          <ol class="quick-steps">
+            <li><span class="step-num" aria-hidden="true">1</span><span>Buat akun <span class="meta">(kredit awal siap)</span></span></li>
+            <li><span class="step-num" aria-hidden="true">2</span><span>Deploy pod &amp; cek keamanan</span></li>
+            <li><span class="step-num" aria-hidden="true">3</span><span>Uji AI playground / endpoint API</span></li>
+          </ol>
+        </article>
+
         <div class="grid-2">
           <article class="card surface-raised">
             <p class="figure" id="overviewBalance">0 kredit</p>
@@ -276,6 +298,7 @@
               <button type="button" class="btn btn-secondary" id="btnSimConfirm">Kirim signed webhook</button>
               <button type="button" class="btn btn-secondary" id="btnSimReplay">Uji replay duplikat</button>
             </div>
+            <p class="field-help" id="checkoutSandboxNote" hidden>QRIS mode sandbox tidak menagih dana nyata; saldo bertambah otomatis saat webhook pembayaran terkirim.</p>
             <p class="field-help" id="checkoutFeedback" role="status" hidden></p>
           </div>
         </article>
@@ -304,6 +327,13 @@
           </div>
         </div>
 
+        <div id="podsOfflineNotice" class="notice-box tone-amber" role="status" hidden>
+          <div>
+            <p class="notice-title">Worker pod sedang offline</p>
+            <p class="notice-text">Deploy baru dijeda sementara. Pod yang sudah berjalan tetap aman dan akan aktif kembali saat worker online.</p>
+          </div>
+        </div>
+
         <article class="card surface-raised">
           <h2 class="card-title">Deploy pod baru</h2>
           <p class="card-sub" id="podsDeployDesc">Biaya per deploy dipotong dari saldo; otomatis dikembalikan jika deploy gagal.</p>
@@ -321,6 +351,7 @@
               </div>
             </div>
             <div class="form-actions">
+              <button type="button" class="btn btn-secondary" id="btnPodTopup" hidden>Isi saldo dulu</button>
               <button type="submit" class="btn btn-primary" id="btnDeployPod">Deploy pod</button>
             </div>
           </form>
@@ -333,13 +364,14 @@
           <div id="podsTableContainer"></div>
         </div>
 
-        <div class="section-block">
-          <div class="section-head">
+        <details class="section-block sec-details" open>
+          <summary class="sec-summary">
             <h2>Keamanan pod</h2>
-          </div>
+            <svg class="icon-sm sec-chevron" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg>
+          </summary>
           <p class="meta" id="secSummary">Memeriksa isolasi…</p>
           <div id="secChecksContainer" class="check-list"></div>
-        </div>
+        </details>
       </section>
 
       <!-- VIEW: AI & API KEY -->
@@ -359,6 +391,7 @@
             <div>
               <h2 class="card-title">AI Playground</h2>
               <p class="card-sub" id="aiModelSubtitle">Memuat model…</p>
+              <p class="field-help ai-mode-note" id="aiModeNote">Mode respons JSON (non-streaming)</p>
             </div>
             <span class="badge" id="aiActiveBadge">Model: -</span>
           </div>
@@ -370,6 +403,8 @@
               <p class="field-error" id="aiPromptErr" role="alert" hidden></p>
             </div>
             <div class="form-actions">
+              <button type="button" class="btn btn-secondary" id="btnAITopup" hidden>Isi saldo dulu</button>
+              <button type="button" class="btn btn-secondary" id="btnCopyAICurl">Salin sebagai curl</button>
               <button type="button" class="btn btn-secondary" id="btnTestRefund" hidden>Uji auto-refund (simulasi error)</button>
               <button type="submit" class="btn btn-primary" id="btnSendAI">Kirim prompt</button>
             </div>
