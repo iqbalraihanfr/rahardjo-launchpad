@@ -217,7 +217,9 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64)
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /{$}", s.handlePage(web.IndexHTML))
+	mux.HandleFunc("GET /privacy", s.handlePage(web.PrivacyHTML))
+	mux.HandleFunc("GET /terms", s.handlePage(web.TermsHTML))
 	mux.HandleFunc("GET /favicon.ico", s.handleFavicon)
 	mux.HandleFunc("GET /assets/styles.css", s.handleAsset("assets/styles.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /assets/theme.js", s.handleAsset("assets/theme.js", "application/javascript; charset=utf-8"))
@@ -350,10 +352,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(web.IndexHTML)
+func (s *Server) handlePage(page []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(page)
+	}
 }
 
 func (s *Server) handleFavicon(w http.ResponseWriter, _ *http.Request) {

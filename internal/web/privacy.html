@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kebijakan Privasi · Rahardjo Launchpad</title>
+<meta name="description" content="Kebijakan privasi Rahardjo Launchpad, proyek demo platform cloud mini.">
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/styles.css">
+<script src="/assets/theme.js"></script>
+</head>
+<body class="legal-page">
+<main class="legal-doc">
+  <p class="legal-back"><a href="/">← Kembali ke Rahardjo Launchpad</a></p>
+  <h1>Kebijakan Privasi</h1>
+  <p class="legal-meta">Berlaku sejak 10 Desember 2026</p>
+
+  <p>Rahardjo Launchpad adalah proyek demo dan portofolio sumber terbuka. Layanan ini memperagakan akun, top-up saldo lewat sandbox pembayaran, pod container terisolasi, dan gateway AI. Halaman ini menjelaskan data yang disimpan saat kamu memakainya.</p>
+
+  <h2>Data yang kami simpan</h2>
+  <ul>
+    <li><strong>Akun:</strong> username dan hash password (bcrypt). Password asli tidak pernah disimpan.</li>
+    <li><strong>Masuk dengan Google:</strong> alamat email dan ID pengguna yang diteruskan Supabase Auth. Nama Google hanya dipakai untuk membentuk username.</li>
+    <li><strong>Aktivitas demo:</strong> saldo kredit demo, riwayat ledger, order top-up sandbox, metadata pod, serta jumlah token pemakaian AI.</li>
+    <li><strong>API key:</strong> hanya hash dan prefiks pendek yang disimpan. Kunci lengkap tampil sekali saat dibuat.</li>
+  </ul>
+  <p>Isi prompt dan jawaban AI tidak disimpan di database kami. Yang dicatat hanya jumlah token dan biaya kredit.</p>
+
+  <h2>Cookie dan penyimpanan browser</h2>
+  <p>Kami memakai satu cookie sesi (<code>__Host-lp_session</code>, HttpOnly dan Secure) untuk menjaga kamu tetap masuk. Pilihan tema terang atau gelap disimpan di browser. Kami tidak memakai iklan maupun pelacak analitik.</p>
+
+  <h2>Layanan pihak ketiga</h2>
+  <ul>
+    <li><strong>Supabase Auth dan Google:</strong> memproses login dengan Google.</li>
+    <li><strong>Google AI Studio:</strong> menerima prompt dari AI Playground dan endpoint <code>/v1/chat/completions</code> untuk menghasilkan jawaban. Jangan mengirim data pribadi atau rahasia lewat prompt.</li>
+    <li><strong>SumoPod Managed Payment Sandbox:</strong> membuat order QRIS mode sandbox. Tidak ada dana nyata yang ditagih.</li>
+    <li><strong>Cloudflare:</strong> DNS dan tunnel ke runner pod.</li>
+  </ul>
+
+  <h2>Retensi dan penghapusan</h2>
+  <p>Ini lingkungan demo. Data dapat dihapus atau direset kapan saja tanpa pemberitahuan. Untuk meminta penghapusan akun lebih awal, buka issue di <a href="https://github.com/iqbalraihanfr/rahardjo-launchpad/issues" target="_blank" rel="noopener noreferrer">repositori GitHub</a> tanpa mencantumkan data pribadi; kami akan menindaklanjutinya.</p>
+
+  <h2>Perubahan</h2>
+  <p>Kebijakan ini dapat diperbarui seiring perubahan demo. Versi terbaru selalu tersedia di halaman ini.</p>
+
+  <p class="legal-foot"><a href="/terms">Ketentuan Layanan</a> · <a href="https://github.com/iqbalraihanfr/rahardjo-launchpad" target="_blank" rel="noopener noreferrer">GitHub</a></p>
+</main>
+</body>
+</html>

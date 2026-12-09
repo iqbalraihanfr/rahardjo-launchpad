@@ -1747,13 +1747,19 @@ func TestRateLimiterIgnoresSpoofedXFFAndCapsBuckets(t *testing.T) {
 	if code := login(map[string]string{"X-Forwarded-For": "1.1.1.1, 203.0.113.9"}); code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 despite rotated leftmost XFF, got %d", code)
 	}
-	// Invalid CF-Connecting-IP / X-Real-IP fall through to XFF (still limited).
-	if code := login(map[string]string{"CF-Connecting-IP": "not-an-ip", "X-Real-IP": "nope", "X-Forwarded-For": "203.0.113.9"}); code != http.StatusTooManyRequests {
-		t.Fatalf("expected 429 when proxy IP headers are invalid, got %d", code)
+	// Client-supplied CF-Connecting-IP / X-Real-IP must not mint fresh buckets: production is not behind Cloudflare.
+	for _, spoof := range []map[string]string{
+		{"CF-Connecting-IP": "198.51.100.7", "X-Forwarded-For": "203.0.113.9"},
+		{"X-Real-IP": "198.51.100.8", "X-Forwarded-For": "203.0.113.9"},
+		{"CF-Connecting-IP": "not-an-ip", "X-Real-IP": "nope", "X-Forwarded-For": "203.0.113.9"},
+	} {
+		if code := login(spoof); code != http.StatusTooManyRequests {
+			t.Fatalf("expected 429 despite spoofed client-IP headers %v, got %d", spoof, code)
+		}
 	}
-	// A valid CF-Connecting-IP identifies a distinct client.
-	if code := login(map[string]string{"CF-Connecting-IP": "198.51.100.7", "X-Forwarded-For": "203.0.113.9"}); code != http.StatusUnauthorized {
-		t.Fatalf("expected distinct CF-Connecting-IP client to be allowed, got %d", code)
+	// The rightmost public hop appended by the edge proxy identifies a distinct client.
+	if code := login(map[string]string{"X-Forwarded-For": "203.0.113.9, 198.51.100.7"}); code != http.StatusUnauthorized {
+		t.Fatalf("expected distinct rightmost XFF client to be allowed, got %d", code)
 	}
 
 	lim := server.NewRateLimiter(5, time.Minute)
@@ -1763,11 +1769,11 @@ func TestRateLimiterIgnoresSpoofedXFFAndCapsBuckets(t *testing.T) {
 			t.Fatalf("key %d unexpectedly denied below cap", i)
 		}
 	}
-	if lim.Allow("overflow-key", now) {
-		t.Fatalf("expected new key denied (fail closed) once bucket cap is reached")
-	}
-	if !lim.Allow("key-0", now) {
-		t.Fatalf("expected existing key to keep working at cap")
+	// At the cap, new clients evict an arbitrary bucket instead of being locked out.
+	for i := 0; i < 50; i++ {
+		if !lim.Allow(fmt.Sprintf("overflow-key-%d", i), now) {
+			t.Fatalf("overflow key %d denied: a full bucket map must not lock out new clients", i)
+		}
 	}
 	if !lim.Allow("overflow-key", now.Add(2*time.Minute)) {
 		t.Fatalf("expected expired buckets pruned so new keys are admitted again")

@@ -56,8 +56,13 @@ func (l *RateLimiter) Allow(key string, now time.Time) bool {
 				delete(l.buckets, k)
 			}
 		}
-		if len(l.buckets) >= maxRateBuckets {
-			return false
+		// Still full: evict arbitrary buckets instead of rejecting, so a flood of distinct
+		// clients cannot lock every new visitor out while memory stays bounded.
+		for k := range l.buckets {
+			if len(l.buckets) < maxRateBuckets {
+				break
+			}
+			delete(l.buckets, k)
 		}
 	}
 	if !ok || now.After(b.reset) {
@@ -72,14 +77,13 @@ func (l *RateLimiter) Allow(key string, now time.Time) bool {
 	return true
 }
 
-// clientIP resolves the caller IP without trusting the spoofable leftmost X-Forwarded-For entry.
-// Precedence: CF-Connecting-IP, X-Real-IP, rightmost public X-Forwarded-For hop, RemoteAddr.
+// clientIP returns the rightmost public X-Forwarded-For hop, which is the address the edge
+// proxy (Coolify Traefik) appended, then falls back to RemoteAddr. Production DNS points
+// straight at Traefik, so client-supplied CF-Connecting-IP, X-Real-IP and leftmost XFF
+// entries are never trusted.
+// shortcut: assumes one trusted proxy hop; if Cloudflare proxying is enabled later, key on
+// CF-Connecting-IP only after checking the peer is a Cloudflare edge address.
 func clientIP(r *http.Request) string {
-	for _, h := range []string{"CF-Connecting-IP", "X-Real-IP"} {
-		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get(h))); ip != nil {
-			return ip.String()
-		}
-	}
 	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
 		parts := strings.Split(strings.Join(xff, ","), ",")
 		var fallback net.IP

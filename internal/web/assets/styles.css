@@ -2267,3 +2267,54 @@ tbody tr.row-flash {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Legal pages (/privacy, /terms) */
+.legal-doc {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 40px 16px 64px;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.legal-doc h1 {
+  font-size: var(--text-figure);
+  line-height: 1.25;
+  margin: 16px 0 4px;
+}
+
+.legal-doc h2 {
+  font-size: var(--text-title);
+  margin: 28px 0 8px;
+}
+
+.legal-doc ul {
+  padding-left: 20px;
+}
+
+.legal-doc li + li {
+  margin-top: 6px;
+}
+
+.legal-doc a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.legal-doc code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.legal-meta,
+.legal-back,
+.legal-foot {
+  color: var(--ink-11);
+  font-size: var(--text-meta);
+}
+
+.legal-foot {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
