@@ -61,15 +61,21 @@ func (l *RateLimiter) Allow(key string, now time.Time) bool {
 	}
 
 	if !ok && len(l.buckets) >= maxRateBuckets {
+		var victim string
+		var earliestReset time.Time
+		found := false
 		for k, existing := range l.buckets {
 			if existing.count < l.maxHits {
-				delete(l.buckets, k)
+				victim = k
 				break
 			}
+			if !found || existing.reset.Before(earliestReset) {
+				victim, earliestReset, found = k, existing.reset, true
+			}
 		}
-		if len(l.buckets) >= maxRateBuckets {
-			return false
-		}
+		// A client that can fill the table already has a per-IP budget for each bucket.
+		// If all budgets are exhausted, reclaim the bucket closest to expiry.
+		delete(l.buckets, victim)
 	}
 	if !ok || !now.Before(b.reset) {
 		l.buckets[key] = rateBucket{count: 1, reset: now.Add(l.window)}

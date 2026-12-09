@@ -816,12 +816,12 @@ func TestSumoPodWebhookEventTypesCaseInsensitiveAndTestIgnored(t *testing.T) {
 	userID := decodeMap(t, reg, http.StatusCreated)["user"].(map[string]any)["id"].(string)
 
 	_, err := st.CreatePayment(context.Background(), store.Payment{
-		ID:      "pay_sp_1",
-		UserID:  userID,
+		ID:       "pay_sp_1",
+		UserID:   userID,
 		Provider: "sumopod",
-		OrderID: "ORD-SPWH-1",
-		Amount:  10000,
-		Status:  "pending",
+		OrderID:  "ORD-SPWH-1",
+		Amount:   10000,
+		Status:   "pending",
 	})
 	if err != nil {
 		t.Fatalf("create payment: %v", err)
@@ -895,8 +895,8 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 			}
 			now := time.Now()
 			claims := jwt.MapClaims{
-				"iss":   sbURL + "/auth/v1",
-				"aud":   "authenticated",
+				"iss": sbURL + "/auth/v1",
+				"aud": "authenticated",
 				"app_metadata": map[string]any{
 					"provider": "google",
 				},
@@ -1404,7 +1404,6 @@ func TestRemoteRunnerServerHolesH1ThroughH9(t *testing.T) {
 	}
 }
 
-
 func registerAndFund(t *testing.T, h http.Handler, username string, amount int64) (string, string, []*http.Cookie) {
 	t.Helper()
 	reg := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/register", fmt.Sprintf(`{"username":%q,"password":"strongpassword1"}`, username), nil, nil)
@@ -1788,7 +1787,11 @@ func TestRateLimiterIgnoresSpoofedXFFAndCapsBuckets(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	for i := 0; i < 10000; i++ {
 		key := fmt.Sprintf("key-%d", i)
-		if !lim.Allow(key, now) {
+		firstHit := now
+		if i == 0 {
+			firstHit = now.Add(-time.Second)
+		}
+		if !lim.Allow(key, firstHit) {
 			t.Fatalf("key %d unexpectedly denied below cap", i)
 		}
 		if i != 9999 && !lim.Allow(key, now) {
@@ -1806,16 +1809,19 @@ func TestRateLimiterIgnoresSpoofedXFFAndCapsBuckets(t *testing.T) {
 	if !lim.Allow("replacement", now) {
 		t.Fatal("expected the replacement bucket to reach its limit")
 	}
-	if lim.Allow("new-client", now) {
-		t.Error("expected a full map of exhausted buckets to deny a new client")
+	if !lim.Allow("new-client", now) {
+		t.Fatal("expected a full map of exhausted buckets to admit a new client")
 	}
-	for i := 0; i < 9999; i++ {
+	for i := 1; i < 9999; i++ {
 		if lim.Allow(fmt.Sprintf("key-%d", i), now) {
-			t.Fatalf("key %d lost its exhausted bucket after admission was denied", i)
+			t.Fatalf("key %d lost its exhausted bucket instead of the earliest one", i)
 		}
 	}
 	if lim.Allow("replacement", now) {
-		t.Error("replacement lost its exhausted bucket after admission was denied")
+		t.Error("replacement lost its exhausted bucket instead of the earliest one")
+	}
+	if !lim.Allow("key-0", now) {
+		t.Error("expected the earliest-reset exhausted bucket to be evicted")
 	}
 	if !lim.Allow("new-client", now.Add(time.Minute)) {
 		t.Fatal("expected expired buckets to be pruned at the window boundary")

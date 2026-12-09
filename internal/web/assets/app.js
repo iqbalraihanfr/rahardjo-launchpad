@@ -142,6 +142,14 @@
     state.toastTimer = setTimeout(() => { el.hidden = true; }, 5500);
   }
 
+  function throwIfAborted(signal) {
+    if (signal.aborted) {
+      const err = new Error('Request aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+  }
+
   async function api(path, payload) {
     const signal = sessionRequests.signal;
     const opts = payload === undefined
@@ -157,7 +165,7 @@
     try {
       res = await fetch(path, opts);
     } catch (e) {
-      signal.throwIfAborted();
+      throwIfAborted(signal);
       const err = new Error(translateApiError(0, ''));
       err.status = 0;
       err.network = true;
@@ -165,7 +173,7 @@
       throw err;
     }
     const data = await res.json().catch(() => ({}));
-    signal.throwIfAborted();
+    throwIfAborted(signal);
     if (!res.ok) {
       const err = new Error(translateApiError(res.status, data.error));
       err.status = res.status;
@@ -568,7 +576,7 @@
       );
       closeCreateKeyModal();
       await loadDashboard();
-      signal.throwIfAborted();
+      throwIfAborted(signal);
       if (res.rawKey) openKeyRevealModal(res.rawKey, `API key "${res.apiKey.name}" siap`);
     } catch (err) {
       if (err.name === 'AbortError') return;
