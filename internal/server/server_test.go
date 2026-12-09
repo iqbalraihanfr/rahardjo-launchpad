@@ -483,3 +483,117 @@ func TestRateLimiterEnforced(t *testing.T) {
 		t.Fatalf("expected 429 after exceeding auth rate limit, got %d", limited.Code)
 	}
 }
+
+func TestStrictCSPAndEmbeddedAssets(t *testing.T) {
+	_, _, h, _ := setupTestEnv(t, nil)
+
+	indexRec := doReq(h, http.MethodGet, "http://127.0.0.1:8080/", "", nil, nil)
+	if indexRec.Code != http.StatusOK {
+		t.Fatalf("GET / want 200, got %d", indexRec.Code)
+	}
+	csp := indexRec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "style-src 'self'") || strings.Contains(csp, "unsafe-inline") {
+		t.Fatalf("unexpected strict CSP header: %q", csp)
+	}
+	html := indexRec.Body.String()
+	if strings.Contains(html, "style=\"") || strings.Contains(html, "<style>") {
+		t.Fatalf("index.html must not contain inline styles under strict CSP")
+	}
+
+	cssRec := doReq(h, http.MethodGet, "http://127.0.0.1:8080/assets/styles.css", "", nil, nil)
+	if cssRec.Code != http.StatusOK || !strings.Contains(cssRec.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("GET /assets/styles.css failed: code=%d ct=%q", cssRec.Code, cssRec.Header().Get("Content-Type"))
+	}
+	jsRec := doReq(h, http.MethodGet, "http://127.0.0.1:8080/assets/app.js", "", nil, nil)
+	if jsRec.Code != http.StatusOK || !strings.Contains(jsRec.Header().Get("Content-Type"), "javascript") {
+		t.Fatalf("GET /assets/app.js failed: code=%d ct=%q", jsRec.Code, jsRec.Header().Get("Content-Type"))
+	}
+}
+
+func TestGeminiHydrogenAliasReasoningAndSimRefund(t *testing.T) {
+	var seenBodies []map[string]any
+	upstreamSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decode upstream req: %v", err)
+		}
+		seenBodies = append(seenBodies, body)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":    "chatcmpl-gem-1",
+			"model": body["model"],
+			"choices": []map[string]any{
+				{"index": 0, "message": map[string]any{"role": "assistant", "content": "Hydrogen reply"}, "finish_reason": "stop"},
+			},
+			"usage": map[string]any{"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+		})
+	}))
+	defer upstreamSrv.Close()
+
+	liveUp := &ai.OpenAIUpstream{
+		BaseURL:                upstreamSrv.URL,
+		APIKey:                 "test-google-key",
+		DefaultReasoningEffort: "low",
+	}
+	_, _, h, _ := setupTestEnv(t, liveUp, func(c *config.Config) {
+		c.AIUpstreamURL = "https://generativelanguage.googleapis.com/v1beta/openai"
+		c.AIUpstreamKey = "test-google-key"
+		c.AIUpstreamModel = "gemini-4-hydrogen"
+		c.SumoPodPayWebhookSecret = "whtok_testtoken123"
+	})
+
+	reg := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/register", `{"username":"gemuser","password":"strongpassword1"}`, nil, nil)
+	regData := decodeMap(t, reg, http.StatusCreated)
+	apiKey := regData["apiKey"].(string)
+	cookies := reg.Result().Cookies()
+
+	// Create top-up & settle via whtok_ webhook token.
+	topup := decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/topups", `{"amount":100}`, cookies, nil), http.StatusCreated)
+	orderID := topup["orderId"].(string)
+	whBody := fmt.Sprintf(`{"event":"payment.completed","payment_id":"pay_whtok_1","order_id":%q,"amount":100}`, orderID)
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/webhooks/sumopod", whBody, nil, map[string]string{
+		"X-Webhook-Token": "wrong",
+	}), http.StatusUnauthorized)
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/webhooks/sumopod", whBody, nil, map[string]string{
+		"X-Webhook-Token": "whtok_testtoken123",
+	}), http.StatusOK)
+
+	// Dashboard config exposes real model and reasoning effort.
+	dash := decodeMap(t, doReq(h, http.MethodGet, "http://127.0.0.1:8080/api/dashboard", "", cookies, nil), http.StatusOK)
+	cfgMap := dash["config"].(map[string]any)
+	if cfgMap["aiModel"] != "gemini-4-hydrogen" || cfgMap["aiReasoningEffort"] != "low" {
+		t.Fatalf("unexpected dashboard AI config: %v", cfgMap)
+	}
+
+	// Alias "gpt-4o-mini" maps to gemini-4-hydrogen and defaults reasoning_effort to "low".
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"ping"}]}`, nil, map[string]string{
+			"Authorization": "Bearer " + apiKey,
+		}), http.StatusOK)
+	// Explicit reasoning_effort "xhigh" is preserved.
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
+		`{"model":"gemini-4-hydrogen","reasoning_effort":"xhigh","messages":[{"role":"user","content":"ping2"}]}`, nil, map[string]string{
+			"Authorization": "Bearer " + apiKey,
+		}), http.StatusOK)
+
+	if len(seenBodies) != 2 {
+		t.Fatalf("expected 2 upstream requests, got %d", len(seenBodies))
+	}
+	if seenBodies[0]["model"] != "gemini-4-hydrogen" || seenBodies[0]["reasoning_effort"] != "low" {
+		t.Fatalf("unexpected req 0 forwarded payload: %v", seenBodies[0])
+	}
+	if seenBodies[1]["reasoning_effort"] != "xhigh" {
+		t.Fatalf("expected explicit reasoning_effort preserved, got %v", seenBodies[1])
+	}
+
+	// Simulated playground error triggers real refund WITHOUT calling live upstream.
+	beforeSim := len(seenBodies)
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/ai",
+		`{"prompt":"refund test","simulateError":true}`, cookies, nil), http.StatusBadGateway)
+	if len(seenBodies) != beforeSim {
+		t.Fatalf("expected simulateError not to call live upstream")
+	}
+	dashAfter := decodeMap(t, doReq(h, http.MethodGet, "http://127.0.0.1:8080/api/dashboard", "", cookies, nil), http.StatusOK)
+	if int64(dashAfter["user"].(map[string]any)["balance"].(float64)) != 84 {
+		t.Fatalf("expected balance 84 (100 - 2*8, sim refunded), got %v", dashAfter["user"].(map[string]any)["balance"])
+	}
+}

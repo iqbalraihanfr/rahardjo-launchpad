@@ -1,493 +1,510 @@
 <!doctype html>
-<html lang="id">
+<html lang="id" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Rahardjo Launchpad — Mini Cloud &amp; AI Gateway</title>
-<style>
-:root{color-scheme:dark;font:15px/1.5 system-ui,-apple-system,sans-serif;--bg:#0b1215;--card:#131f24;--card2:#0f191d;--muted:#9ab0b8;--text:#ebf3f6;--border:#263941;--accent:#b6f082;--accent2:#5ed3f3;--warn:#f7c96e;--danger:#ff7b7b}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text)}
-header,main{max-width:1120px;margin:0 auto;padding:20px 24px}
-header{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}
-.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.03em}
-.pills{display:flex;flex-wrap:wrap;gap:8px}
-.pill{font:12px/1.2 ui-monospace,SFMono-Regular,monospace;padding:5px 10px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--accent)}
-.pill.info{color:var(--accent2)}
-.pill.warn{color:var(--warn)}
-h1{font-size:clamp(30px,5vw,48px);line-height:1.08;margin:12px 0 8px;letter-spacing:-.04em}
-h2{font-size:18px;margin:0 0 8px}
-h3{font-size:15px;margin:14px 0 6px;color:var(--text)}
-p{color:var(--muted);margin:6px 0 12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:18px 0}
-.card{padding:18px;border:1px solid var(--border);border-radius:14px;background:var(--card)}
-.balance{font-size:40px;font-weight:800;color:var(--accent);line-height:1.1;font-variant-numeric:tabular-nums}
-.sub{font-size:12px;color:var(--muted);font-family:ui-monospace,monospace}
-label{display:block;color:var(--muted);font-size:13px;margin-top:10px}
-input,select,textarea{width:100%;margin-top:4px;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--card2);color:var(--text);font:inherit}
-textarea{min-height:70px;resize:vertical}
-.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
-button{padding:9px 14px;border-radius:8px;border:1px solid transparent;background:var(--accent);color:#0e1d12;font-weight:700;cursor:pointer;font:inherit}
-button.secondary{background:transparent;color:var(--accent);border-color:var(--border)}
-button.danger{background:transparent;color:var(--danger);border-color:#4b2626}
-button:disabled{opacity:.5;cursor:wait}
-.banner{padding:12px 14px;border-radius:10px;border:1px solid #35573a;background:#17271c;color:#dbf8c6;margin:14px 0;font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}
-.msg{min-height:1.5em;color:var(--accent);font-weight:600;margin:10px 0}
-.msg.err{color:var(--danger)}
-pre{background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:10px;overflow-x:auto;font:12px/1.45 ui-monospace,monospace;color:#d6e5ea;margin:8px 0}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--border);vertical-align:top}
-th{color:var(--muted);font-weight:600}
-.num{font-variant-numeric:tabular-nums;font-family:ui-monospace,monospace}
-.pos{color:var(--accent)}
-.neg{color:var(--warn)}
-.badge{display:inline-block;padding:2px 7px;border-radius:6px;font:11px ui-monospace,monospace;border:1px solid var(--border);color:var(--muted)}
-.badge.ok{color:var(--accent);border-color:#35573a}
-.badge.bad{color:var(--danger);border-color:#5b2b2b}
-.pod-item{padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--card2);margin-top:10px}
-.score{font-size:34px;font-weight:800;color:var(--accent);font-variant-numeric:tabular-nums}
-[hidden]{display:none!important}
-</style>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Rahardjo Launchpad</title>
+<link rel="stylesheet" href="/assets/styles.css">
+<script defer src="/assets/app.js"></script>
 </head>
 <body>
-<header>
-  <div class="brand">RAHARDJO LAUNCHPAD <span class="badge" id="envBadge">LOADING</span></div>
-  <div class="pills">
-    <span class="pill" id="runnerPill">RUNNER: ...</span>
-    <span class="pill info" id="payPill">PAY: ...</span>
-    <span class="pill info" id="aiPill">AI: ...</span>
+
+<div id="authView" class="auth-shell" hidden>
+  <div class="auth-top">
+    <div class="brand-mark">
+      <span class="brand-glyph" aria-hidden="true">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+      </span>
+      <span>Rahardjo Launchpad</span>
+    </div>
+    <div class="seg-track" role="radiogroup" aria-label="Tema tampilan" data-theme-toggle>
+      <button type="button" class="seg-opt" role="radio" aria-checked="true" data-theme-val="light">Terang</button>
+      <button type="button" class="seg-opt" role="radio" aria-checked="false" data-theme-val="dark">Gelap</button>
+    </div>
   </div>
-</header>
 
-<main>
-  <h1>Cloud Pods, Idempotent Billing &amp; AI Gateway.</h1>
-  <p id="heroSub">Alur teruji: akun + API key → top-up webhook bertanda tangan → deploy container terisolasi → OpenAI-compatible AI gateway dengan atomic reserve/settle.</p>
+  <main class="auth-card surface-raised" aria-labelledby="authHeading">
+    <h1 id="authHeading">Masuk ke Launchpad</h1>
+    <p class="auth-sub">Sandbox mini cloud, top-up kredit idempoten, dan gateway AI dengan akunting PostgreSQL.</p>
 
-  <div class="banner" id="keyBanner" hidden></div>
-  <div class="msg" id="statusMsg" role="status" aria-live="polite"></div>
-
-  <section class="card" id="authCard" hidden>
-    <h2>Masuk atau Buat Akun Demo</h2>
-    <p>Pembuatan akun otomatis membuat satu API key (<code>sk-rlp-...</code>) yang ditampilkan sekali untuk memanggil <code>/v1/chat/completions</code>.</p>
-    <div class="grid" style="margin:0">
-      <div><label>Username (3–24 huruf kecil/angka/hyphen)<input id="authUser" placeholder="contoh: iqbal-demo" maxlength="24" autocomplete="username"></label></div>
-      <div><label>Password (min. 8 karakter)<input id="authPass" type="password" placeholder="minimal 8 karakter" maxlength="72" autocomplete="current-password"></label></div>
-    </div>
-    <div class="row">
-      <button id="btnRegister">Buat Akun</button>
-      <button id="btnLogin" class="secondary">Masuk</button>
-    </div>
-  </section>
-
-  <section id="dash" hidden>
-    <div class="grid">
-      <article class="card">
-        <div class="sub" id="ownerLabel">-</div>
-        <div class="balance" id="balanceVal">0</div>
-        <p>Kredit tersedia (berbasis Postgres append-only ledger)</p>
-        <div class="row">
-          <button id="btnLogout" class="secondary">Keluar</button>
-        </div>
-        <h3>01 · Top-up Saldo</h3>
-        <label>Jumlah kredit top-up<input id="topupAmount" type="number" min="10" max="100000" value="100"></label>
-        <div class="row">
-          <button id="btnTopup">Buat Order Top-up</button>
-          <button id="btnConfirm" class="secondary" hidden>Kirim Signed Webhook</button>
-          <button id="btnReplay" class="secondary" hidden>Replay Webhook Sama</button>
-        </div>
-        <div class="sub" id="lastOrderInfo" style="margin-top:8px"></div>
-      </article>
-
-      <article class="card">
-        <h2>02 · Pods Deploy (<span id="podCostLabel">10</span> kredit)</h2>
-        <p id="runnerDesc">Memuat status runtime...</p>
-        <label>Template (allowlist tetap)
-          <select id="podTemplate"></select>
-        </label>
-        <label>Nama Pod<input id="podName" value="hello-pod" maxlength="24"></label>
-        <div class="row">
-          <button id="btnDeploy">Deploy Pod</button>
-        </div>
-        <div id="podsList"></div>
-      </article>
-
-      <article class="card">
-        <h2>03 · AI Gateway (<span id="aiCostLabel">8</span> kredit / req)</h2>
-        <p>Menggunakan pola <strong>atomic reserve → upstream → settle/refund</strong>. Upstream gagal = 0 tagihan.</p>
-        <label>Prompt<textarea id="aiPrompt">Ringkas arsitektur Rahardjo Launchpad dalam 2 kalimat.</textarea></label>
-        <div class="row">
-          <button id="btnSendAI">Kirim Request</button>
-          <button id="btnFailAI" class="secondary" hidden>Uji Auto-Refund (Error)</button>
-        </div>
-        <pre id="aiOutput">Belum ada respons AI.</pre>
-      </article>
-
-      <article class="card">
-        <h2>04 · Security Advisor</h2>
-        <div class="score"><span id="secScore">0</span><span style="font-size:18px;color:var(--muted)"> / 100</span></div>
-        <p id="secSummary">Memeriksa isolasi kontrol &amp; runtime...</p>
-        <div id="secChecks"></div>
-      </article>
+    <div class="seg-track full" role="radiogroup" aria-label="Mode autentikasi" id="authModeTrack">
+      <button type="button" class="seg-opt" role="radio" aria-checked="true" data-auth-mode="login">Masuk</button>
+      <button type="button" class="seg-opt" role="radio" aria-checked="false" data-auth-mode="register">Buat akun</button>
     </div>
 
-    <div class="card" style="margin-bottom:16px">
-      <h2>API Keys &amp; OpenAI-Compatible Gateway</h2>
-      <p>Gunakan header <code>Authorization: Bearer &lt;API_KEY&gt;</code> ke <code>POST /v1/chat/completions</code>.</p>
-      <div class="grid" style="margin:0 0 10px">
-        <div><label>Nama Key Baru<input id="newKeyName" value="cli-key" maxlength="32"></label></div>
-        <div><label>Budget Limit (0 = ikut saldo akun)<input id="newKeyBudget" type="number" min="0" value="0"></label></div>
+    <form id="authForm" novalidate>
+      <div class="field">
+        <label for="authUser">Username</label>
+        <input id="authUser" name="username" type="text" maxlength="24" autocomplete="username" placeholder="Contoh: akun-demo" required>
+        <p class="field-help" id="authUserHelp">3 sampai 24 huruf kecil, angka, atau tanda hubung.</p>
+        <p class="field-error" id="authUserErr" role="alert" hidden></p>
       </div>
-      <div class="row" style="margin-top:4px;margin-bottom:10px">
-        <button id="btnCreateKey">Buat API Key Baru</button>
+      <div class="field">
+        <label for="authPass">Password</label>
+        <input id="authPass" name="password" type="password" maxlength="72" autocomplete="current-password" placeholder="Minimal 8 karakter" required>
+        <p class="field-error" id="authPassErr" role="alert" hidden></p>
       </div>
-      <pre id="curlSnippet"></pre>
-      <table>
-        <thead><tr><th>Nama</th><th>Prefix</th><th>Terpakai / Limit</th><th>Status</th><th>Aksi</th></tr></thead>
-        <tbody id="keysBody"></tbody>
-      </table>
+      <p class="field-error" id="authFormErr" role="alert" hidden></p>
+      <div class="form-actions form-actions-full">
+        <button type="submit" class="btn btn-primary" id="authSubmitBtn">Masuk</button>
+      </div>
+    </form>
+  </main>
+
+  <footer class="auth-footnote" id="authFootnote">
+    <span id="footPay">Pembayaran: memuat status…</span>
+    <span id="footRuntime">Pod &amp; AI: memuat status…</span>
+  </footer>
+</div>
+
+<div id="consoleView" class="app-shell" hidden>
+  <aside class="rail surface-rail" aria-label="Navigasi utama">
+    <div class="rail-head">
+      <div class="brand-mark">
+        <span class="brand-glyph" aria-hidden="true">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+        </span>
+        <span>Launchpad</span>
+      </div>
+      <span class="badge" id="envBadge">PROD</span>
     </div>
 
-    <div class="grid">
-      <article class="card">
-        <h2>Ledger (Append-Only)</h2>
-        <table>
-          <thead><tr><th>Jenis</th><th>Delta</th><th>Saldo</th><th>Ref</th></tr></thead>
-          <tbody id="ledgerBody"></tbody>
-        </table>
-      </article>
-      <article class="card">
-        <h2>Riwayat Payment</h2>
-        <table>
-          <thead><tr><th>Order</th><th>Provider</th><th>Jumlah</th><th>Status</th></tr></thead>
-          <tbody id="paymentsBody"></tbody>
-        </table>
-      </article>
+    <nav class="rail-nav" aria-label="Menu konsol">
+      <button type="button" class="nav-item" data-nav="overview" aria-current="page">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>Ringkasan</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="billing">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+        <span>Saldo &amp; Pembayaran</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="pods">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+        <span>Pod &amp; Keamanan</span>
+      </button>
+      <button type="button" class="nav-item" data-nav="ai">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4"/><path d="M7.5 21a4.5 4.5 0 0 1-1.8-8.63l8.67-8.67a2.12 2.12 0 1 1 3 3l-8.67 8.67A4.5 4.5 0 0 1 7.5 21Z"/><path d="m14 6 4 4"/></svg>
+        <span>AI &amp; API Key</span>
+      </button>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="rail-balance-box surface-raised">
+        <span class="meta">Saldo tersedia</span>
+        <span class="rail-balance-val" id="railBalance">0 kredit</span>
+      </div>
+
+      <div class="seg-track" role="radiogroup" aria-label="Tema tampilan" data-theme-toggle>
+        <button type="button" class="seg-opt" role="radio" aria-checked="true" data-theme-val="light">Terang</button>
+        <button type="button" class="seg-opt" role="radio" aria-checked="false" data-theme-val="dark">Gelap</button>
+      </div>
+
+      <div class="account-wrap">
+        <button type="button" class="account-trigger" id="accountBtn" aria-haspopup="menu" aria-expanded="false">
+          <span id="railUsername" class="truncate-32">@user</span>
+          <svg class="icon-sm chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div id="accountMenu" class="popover-menu surface-overlay" role="menu" hidden>
+          <div class="menu-meta" id="accountMenuMeta">Sesi aktif</div>
+          <button type="button" class="menu-item danger" role="menuitem" id="btnLogoutDesktop">Keluar dari sesi</button>
+        </div>
+      </div>
     </div>
-  </section>
-</main>
+  </aside>
 
-<script>
-const $ = id => document.getElementById(id);
-let lastOrderId = '';
-let revealedKey = '';
+  <div class="panel surface-panel">
+    <header class="mobile-topbar">
+      <div class="brand-mark">
+        <span class="brand-glyph" aria-hidden="true">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+        </span>
+        <span class="tabular" id="mobileBalance">0 kredit</span>
+      </div>
+      <div class="mobile-top-right">
+        <button type="button" class="pill-btn touch-target" id="mobileThemeBtn" aria-label="Ganti tema tampilan">Tema</button>
+        <div class="account-wrap">
+          <button type="button" class="pill-btn touch-target" id="mobileAccountBtn" aria-haspopup="menu" aria-expanded="false">@user</button>
+          <div id="mobileAccountMenu" class="popover-menu top-down surface-overlay" role="menu" hidden>
+            <div class="menu-meta" id="mobileAccountMeta">Sesi aktif</div>
+            <button type="button" class="menu-item danger" role="menuitem" id="btnLogoutMobile">Keluar dari sesi</button>
+          </div>
+        </div>
+      </div>
+    </header>
 
-function notify(msg, isErr = false) {
-  const el = $('statusMsg');
-  el.textContent = msg;
-  el.className = isErr ? 'msg err' : 'msg';
-}
+    <div class="panel-strip">
+      <div class="strip-crumb">
+        <span>Rahardjo Launchpad</span>
+        <span class="meta" aria-hidden="true">/</span>
+        <span id="stripPageTitle">Ringkasan</span>
+      </div>
+      <div class="strip-status" id="stripStatus">Memuat konfigurasi…</div>
+    </div>
 
-async function api(path, payload) {
-  const opts = payload === undefined
-    ? { method: 'GET' }
-    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) };
-  const res = await fetch(path, opts);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data.error || ('HTTP ' + res.status));
-    err.status = res.status;
-    throw err;
-  }
-  return data;
-}
+    <main class="panel-main" id="mainContent">
+      <div id="globalNotice" class="notice-box tone-red" role="alert" hidden>
+        <div>
+          <p class="notice-title" id="globalNoticeTitle">Terjadi kendala</p>
+          <p class="notice-text" id="globalNoticeMsg"></p>
+        </div>
+        <button type="button" class="btn btn-secondary" id="globalNoticeDismiss">Tutup</button>
+      </div>
 
-function updateCurlSnippet() {
-  const origin = window.location.origin;
-  const key = revealedKey || 'sk-rlp-YOUR_KEY';
-  $('curlSnippet').textContent =
-`curl ${origin}/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer ${key}" \\
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Halo dari Launchpad"}]}'`;
-}
+      <!-- VIEW: RINGKASAN -->
+      <section id="view-overview" hidden>
+        <div class="view-head">
+          <div>
+            <h1>Ringkasan</h1>
+            <p class="view-desc">Kondisi saldo, lingkungan runtime, dan aktivitas ledger terbaru.</p>
+          </div>
+          <div class="view-actions">
+            <button type="button" class="btn btn-primary" id="overviewPrimaryBtn">Top up saldo</button>
+          </div>
+        </div>
 
-function renderPods(pods) {
-  const box = $('podsList');
-  box.replaceChildren();
-  if (!pods || pods.length === 0) {
-    const p = document.createElement('p');
-    p.textContent = 'Belum ada pod yang dideploy.';
-    box.appendChild(p);
-    return;
-  }
-  for (const d of pods) {
-    const item = document.createElement('div');
-    item.className = 'pod-item';
-    const top = document.createElement('div');
-    top.innerHTML = `<strong></strong> <span class="badge"></span>`;
-    top.querySelector('strong').textContent = d.name;
-    const badge = top.querySelector('.badge');
-    badge.textContent = `${d.status} · ${d.runtime}`;
-    badge.className = d.status === 'running' || d.status === 'simulated' ? 'badge ok' : 'badge';
+        <div id="nextStepNotice" class="notice-box surface-raised">
+          <div>
+            <p class="notice-title" id="nextStepTitle">Langkah berikutnya</p>
+            <p class="notice-text" id="nextStepDesc">Memuat status akun…</p>
+          </div>
+          <button type="button" class="btn btn-secondary" id="nextStepSecondaryBtn">Buka halaman</button>
+        </div>
 
-    const meta = document.createElement('div');
-    meta.className = 'sub';
-    meta.textContent = `template=${d.template} · score=${d.securityScore}/100 · id=${d.id}`;
+        <div class="grid-2">
+          <article class="card surface-raised">
+            <p class="figure" id="overviewBalance">0 kredit</p>
+            <p class="figure-label">Saldo ledger PostgreSQL saat ini</p>
+            <dl class="fact-list fact-list-spaced">
+              <div class="fact-row"><dt>Pod aktif</dt><dd id="overviewPodsCount">0</dd></div>
+              <div class="fact-row"><dt>API key aktif</dt><dd id="overviewKeysCount">0</dd></div>
+              <div class="fact-row"><dt>Order pembayaran</dt><dd id="overviewPaymentsCount">0</dd></div>
+            </dl>
+          </article>
 
-    const actions = document.createElement('div');
-    actions.className = 'row';
-    const btnLogs = document.createElement('button');
-    btnLogs.className = 'secondary';
-    btnLogs.textContent = 'Lihat Log';
-    btnLogs.onclick = async () => {
-      try {
-        const res = await api(`/api/projects/${encodeURIComponent(d.id)}/logs`);
-        $('aiOutput').textContent = `[Logs ${d.name}]\n` + (res.logs || '(kosong)');
-        notify(`Log ${d.name} dimuat.`);
-      } catch (e) {
-        notify(e.message, true);
-      }
-    };
-    actions.appendChild(btnLogs);
+          <article class="card surface-raised">
+            <h2 class="card-title">Batas lingkungan aktif</h2>
+            <p class="card-sub">Transparansi layanan nyata versus mode simulasi aman.</p>
+            <dl class="fact-list">
+              <div class="fact-row"><dt>Environment</dt><dd id="factEnv">-</dd></div>
+              <div class="fact-row"><dt>Pembayaran</dt><dd id="factPay">-</dd></div>
+              <div class="fact-row"><dt>Runner pod</dt><dd id="factRunner">-</dd></div>
+              <div class="fact-row"><dt>AI upstream &amp; model</dt><dd id="factAI">-</dd></div>
+            </dl>
+          </article>
+        </div>
 
-    if (d.status === 'running' || d.status === 'simulated') {
-      const btnStop = document.createElement('button');
-      btnStop.className = 'danger';
-      btnStop.textContent = 'Stop Pod';
-      btnStop.onclick = async () => {
-        try {
-          await api(`/api/projects/${encodeURIComponent(d.id)}/stop`, {});
-          notify(`Pod ${d.name} dihentikan.`);
-          await load();
-        } catch (e) {
-          notify(e.message, true);
-        }
-      };
-      actions.appendChild(btnStop);
-    }
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Mutasi ledger terbaru</h2>
+            <button type="button" class="btn btn-secondary" id="btnViewAllLedger">Lihat semua</button>
+          </div>
+          <div id="overviewLedgerContainer"></div>
+        </div>
+      </section>
 
-    item.append(top, meta, actions);
-    box.appendChild(item);
-  }
-}
+      <!-- VIEW: SALDO & PEMBAYARAN -->
+      <section id="view-billing" hidden>
+        <div class="view-head">
+          <div>
+            <h1>Saldo &amp; Pembayaran</h1>
+            <p class="view-desc" id="billingSub">Top-up saldo dengan verifikasi tanda tangan webhook dan unique constraint idempoten.</p>
+          </div>
+        </div>
 
-function renderSecurity(sec) {
-  $('secScore').textContent = sec.score;
-  $('secSummary').textContent = `Environment: ${sec.appEnv} · Runner: ${sec.runnerMode} · Open issues: ${sec.openIssues}`;
-  const container = $('secChecks');
-  container.replaceChildren();
-  for (const c of (sec.checks || [])) {
-    const div = document.createElement('div');
-    div.className = 'pod-item';
-    const b = document.createElement('span');
-    b.className = c.passed ? 'badge ok' : 'badge bad';
-    b.textContent = c.passed ? 'PASS' : 'ISSUE';
-    const strong = document.createElement('strong');
-    strong.textContent = ' ' + c.label;
-    const p = document.createElement('div');
-    p.className = 'sub';
-    p.style.marginTop = '4px';
-    p.textContent = c.detail;
-    div.append(b, strong, p);
-    container.appendChild(div);
-  }
-}
+        <article class="card surface-raised">
+          <h2 class="card-title">Buat order top-up</h2>
+          <p class="card-sub" id="topupRangeHelp">Pilih nominal cepat atau masukkan jumlah kredit.</p>
 
-function renderTables(d) {
-  const keysBody = $('keysBody');
-  keysBody.replaceChildren();
-  for (const k of (d.apiKeys || [])) {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `<td></td><td class="num"></td><td class="num"></td><td></td><td></td>`;
-    tr.children[0].textContent = k.name;
-    tr.children[1].textContent = k.keyPrefix + '…';
-    tr.children[2].textContent = k.budgetLimit > 0 ? `${k.spent} / ${k.budgetLimit}` : `${k.spent} / ∞`;
-    tr.children[3].textContent = k.revokedAt ? 'revoked' : 'active';
-    if (!k.revokedAt) {
-      const btn = document.createElement('button');
-      btn.className = 'danger';
-      btn.textContent = 'Cabut';
-      btn.onclick = async () => {
-        try {
-          await api(`/api/keys/${encodeURIComponent(k.id)}/revoke`, {});
-          notify('API key dicabut.');
-          await load();
-        } catch (e) { notify(e.message, true); }
-      };
-      tr.children[4].appendChild(btn);
-    }
-    keysBody.appendChild(tr);
-  }
+          <form id="topupForm" novalidate>
+            <div class="preset-row" id="topupPresets"></div>
+            <div class="field">
+              <label for="topupAmount" id="topupAmountLabel">Jumlah kredit</label>
+              <input id="topupAmount" name="amount" type="number" min="10" max="1000000" value="100" required>
+              <p class="field-error" id="topupAmountErr" role="alert" hidden></p>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="btnCreateTopup">Buat order top-up</button>
+            </div>
+          </form>
 
-  const ledgerBody = $('ledgerBody');
-  ledgerBody.replaceChildren();
-  for (const e of (d.ledger || [])) {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `<td></td><td class="num"></td><td class="num"></td><td class="num"></td>`;
-    tr.children[0].textContent = e.kind;
-    tr.children[1].textContent = (e.delta > 0 ? '+' : '') + e.delta;
-    tr.children[1].className = 'num ' + (e.delta >= 0 ? 'pos' : 'neg');
-    tr.children[2].textContent = e.balanceAfter;
-    tr.children[3].textContent = e.refId;
-    ledgerBody.appendChild(tr);
-  }
+          <div id="checkoutPanel" class="checkout-panel" hidden>
+            <div class="code-head">
+              <div>
+                <p class="card-title" id="checkoutTitle">Menunggu pembayaran</p>
+                <p class="meta" id="checkoutMeta">-</p>
+              </div>
+              <span class="status-label tone-amber" id="checkoutStatusLabel">
+                <span class="dot live" aria-hidden="true"></span>
+                <span>Menunggu webhook…</span>
+              </span>
+            </div>
 
-  const payBody = $('paymentsBody');
-  payBody.replaceChildren();
-  for (const p of (d.payments || [])) {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `<td class="num"></td><td></td><td class="num"></td><td></td>`;
-    tr.children[0].textContent = p.orderId;
-    tr.children[1].textContent = p.provider;
-    tr.children[2].textContent = p.amount;
-    tr.children[3].textContent = p.status;
-    payBody.appendChild(tr);
-  }
-}
+            <div class="inline-row">
+              <button type="button" class="pill-btn" id="btnCopyOrderId">Salin ID order</button>
+              <a id="checkoutPayLink" class="btn btn-secondary" target="_blank" rel="noopener noreferrer" hidden>Buka halaman pembayaran</a>
+              <button type="button" class="btn btn-secondary" id="btnRefreshPayment">Periksa status</button>
+            </div>
 
-async function load() {
-  let d;
-  try {
-    d = await api('/api/dashboard');
-  } catch (e) {
-    if (e.status === 401) {
-      $('authCard').hidden = false;
-      $('dash').hidden = true;
-      $('envBadge').textContent = 'AUTH REQUIRED';
-      $('runnerPill').textContent = 'RUNNER: -';
-      $('payPill').textContent = 'PAY: -';
-      $('aiPill').textContent = 'AI: -';
-      return;
-    }
-    throw e;
-  }
+            <div id="checkoutQRBox" class="qr-code-box" hidden>
+              <div class="code-head">
+                <span class="meta">Kode QRIS Sandbox (payment_code)</span>
+                <button type="button" class="pill-btn" id="btnCopyQR">Salin kode QRIS</button>
+              </div>
+              <pre id="checkoutQRText" class="code-box"></pre>
+            </div>
 
-  $('authCard').hidden = true;
-  $('dash').hidden = false;
-  $('envBadge').textContent = d.config.appEnv.toUpperCase();
-  $('runnerPill').textContent = d.config.runnerMode === 'local-docker' ? 'RUNNER: LOCAL HARDENED DOCKER' : 'RUNNER: SAFE SANDBOX (NO PROD SOCKET)';
-  $('payPill').textContent = d.config.sumoPodSandbox ? 'PAY: SUMOPOD SANDBOX' : 'PAY: SIGNED WEBHOOK SIMULATOR';
-  $('aiPill').textContent = d.config.liveAIUpstream ? 'AI: OPENAI UPSTREAM' : 'AI: MOCK Rp0 GATEWAY';
+            <div id="simulatorControls" class="inline-row" hidden>
+              <button type="button" class="btn btn-secondary" id="btnSimConfirm">Kirim signed webhook</button>
+              <button type="button" class="btn btn-secondary" id="btnSimReplay">Uji replay duplikat</button>
+            </div>
+            <p class="field-help" id="checkoutFeedback" role="status" hidden></p>
+          </div>
+        </article>
 
-  $('ownerLabel').textContent = '@' + d.user.username;
-  $('balanceVal').textContent = d.user.balance;
-  $('podCostLabel').textContent = d.config.podDeployCost;
-  $('aiCostLabel').textContent = d.config.aiRequestCost;
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Riwayat order</h2>
+          </div>
+          <div id="paymentsTableContainer"></div>
+        </div>
 
-  $('runnerDesc').textContent = d.config.runnerMode === 'local-docker'
-    ? 'Mode Docker lokal terisolasi (BusyBox non-root, --read-only, --network=none, --cap-drop=ALL).'
-    : 'Mode simulasi aman: host web publik sengaja tidak me-mount /var/run/docker.sock.';
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Ledger append-only</h2>
+          </div>
+          <div id="fullLedgerContainer"></div>
+        </div>
+      </section>
 
-  const sel = $('podTemplate');
-  if (sel.options.length === 0) {
-    for (const t of (d.templates || [])) {
-      const opt = document.createElement('option');
-      opt.value = t.id;
-      opt.textContent = `${t.name} (${t.image})`;
-      sel.appendChild(opt);
-    }
-  }
+      <!-- VIEW: POD & KEAMANAN -->
+      <section id="view-pods" hidden>
+        <div class="view-head">
+          <div>
+            <h1>Pod &amp; Keamanan</h1>
+            <p class="view-desc" id="podsSub">Deploy template allowlist tetap dan periksa isolasi kontrol yang tercatat.</p>
+          </div>
+        </div>
 
-  const simEnabled = !!d.config.allowSandboxSimulator;
-  $('btnFailAI').hidden = !simEnabled;
-  $('btnConfirm').hidden = !(simEnabled && lastOrderId);
-  $('btnReplay').hidden = !(simEnabled && lastOrderId);
+        <article class="card surface-raised">
+          <h2 class="card-title">Deploy pod baru</h2>
+          <p class="card-sub" id="podsDeployDesc">Biaya per deploy dipotong atomik di PostgreSQL; gagal start otomatis dikembalikan.</p>
+          <form id="deployForm" novalidate>
+            <div class="grid-2">
+              <div class="field">
+                <label for="podTemplate">Template allowlist</label>
+                <select id="podTemplate" name="template"></select>
+              </div>
+              <div class="field">
+                <label for="podName">Nama pod</label>
+                <input id="podName" name="name" type="text" value="hello-pod" maxlength="24" placeholder="Contoh: worker-satu" required>
+                <p class="field-help">3 sampai 24 huruf kecil, angka, atau tanda hubung.</p>
+                <p class="field-error" id="podNameErr" role="alert" hidden></p>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="btnDeployPod">Deploy pod</button>
+            </div>
+          </form>
+        </article>
 
-  renderPods(d.deployments);
-  renderSecurity(d.securityAdvisor);
-  renderTables(d);
-  updateCurlSnippet();
-}
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Daftar pod</h2>
+          </div>
+          <div id="podsTableContainer"></div>
+        </div>
 
-function bind(id, fn) {
-  $(id).onclick = async () => {
-    $(id).disabled = true;
-    notify('');
-    try { await fn(); }
-    catch (e) { notify(e.message, true); }
-    finally { $(id).disabled = false; }
-  };
-}
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Pemeriksaan isolasi &amp; keamanan</h2>
+          </div>
+          <p class="meta" id="secSummary">Memeriksa isolasi…</p>
+          <div id="secChecksContainer" class="check-list"></div>
+        </div>
+      </section>
 
-function showKeyBanner(rawKey, label) {
-  revealedKey = rawKey;
-  const b = $('keyBanner');
-  b.textContent = `${label}: ${rawKey} — Simpan sekarang, key hanya ditampilkan sekali.`;
-  b.hidden = false;
-  updateCurlSnippet();
-}
+      <!-- VIEW: AI & API KEY -->
+      <section id="view-ai" hidden>
+        <div class="view-head">
+          <div>
+            <h1>AI &amp; API Key</h1>
+            <p class="view-desc">Pola atomic reserve, upstream, lalu settle atau refund otomatis jika request gagal.</p>
+          </div>
+          <div class="view-actions">
+            <button type="button" class="btn btn-secondary" id="btnOpenCreateKey">Buat API key</button>
+          </div>
+        </div>
 
-bind('btnRegister', async () => {
-  const res = await api('/api/register', { username: $('authUser').value, password: $('authPass').value });
-  $('authPass').value = '';
-  if (res.apiKey) showKeyBanner(res.apiKey, 'API Key baru');
-  notify('Akun berhasil dibuat.');
-  await load();
-});
+        <article class="card surface-raised">
+          <div class="code-head">
+            <div>
+              <h2 class="card-title">Playground OpenAI-compatible</h2>
+              <p class="card-sub" id="aiModelSubtitle">Memuat model…</p>
+            </div>
+            <span class="badge" id="aiActiveBadge">Model: -</span>
+          </div>
 
-bind('btnLogin', async () => {
-  await api('/api/login', { username: $('authUser').value, password: $('authPass').value });
-  $('authPass').value = '';
-  notify('Berhasil masuk.');
-  await load();
-});
+          <form id="aiForm" novalidate>
+            <div class="field">
+              <label for="aiPrompt">Prompt</label>
+              <textarea id="aiPrompt" name="prompt" maxlength="4000" required>Ringkas arsitektur Rahardjo Launchpad dalam 2 kalimat.</textarea>
+              <p class="field-error" id="aiPromptErr" role="alert" hidden></p>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-secondary" id="btnTestRefund" hidden>Uji auto-refund (simulasi error)</button>
+              <button type="submit" class="btn btn-primary" id="btnSendAI">Kirim prompt</button>
+            </div>
+          </form>
 
-bind('btnLogout', async () => {
-  await api('/api/logout', {});
-  lastOrderId = '';
-  revealedKey = '';
-  $('keyBanner').hidden = true;
-  $('lastOrderInfo').textContent = '';
-  notify('Sesi berakhir.');
-  await load();
-});
+          <div class="section-block" id="aiOutputSection">
+            <div class="code-head">
+              <span class="meta">Respons model</span>
+              <button type="button" class="pill-btn" id="btnCopyAIReply" hidden>Salin respons</button>
+            </div>
+            <pre id="aiOutput" class="code-box">Belum ada request pada sesi ini.</pre>
+            <div id="aiReceiptBar" class="receipt-bar" hidden></div>
+          </div>
+        </article>
 
-bind('btnTopup', async () => {
-  const amount = parseInt($('topupAmount').value, 10) || 100;
-  const res = await api('/api/topups', { amount });
-  lastOrderId = res.orderId;
-  let detail = `Order ${res.orderId} (${res.provider}, ${res.amount} kredit, status=${res.status})`;
-  if (res.paymentUrl) detail += ` · URL: ${res.paymentUrl}`;
-  $('lastOrderInfo').textContent = detail;
-  notify(`Order ${res.orderId} dibuat.`);
-  await load();
-});
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Daftar API key</h2>
+          </div>
+          <div id="keysTableContainer"></div>
+        </div>
 
-async function triggerConfirm() {
-  const res = await api('/api/sandbox/confirm', { orderId: lastOrderId });
-  notify(res.applied
-    ? `Webhook bertanda tangan diterima (${res.eventId}): saldo menjadi ${res.balance}.`
-    : `Replay webhook (${res.eventId}) diabaikan oleh unique constraint Postgres: saldo tetap ${res.balance}.`);
-  await load();
-}
+        <div class="section-block">
+          <div class="section-head">
+            <h2>Contoh integrasi API</h2>
+            <div class="seg-track" role="radiogroup" aria-label="Format contoh kode" id="snippetModeTrack">
+              <button type="button" class="seg-opt" role="radio" aria-checked="true" data-snippet="curl">curl</button>
+              <button type="button" class="seg-opt" role="radio" aria-checked="false" data-snippet="python">Python OpenAI</button>
+            </div>
+          </div>
+          <article class="card surface-raised">
+            <div class="code-head">
+              <span class="meta" id="snippetMeta">Endpoint POST /v1/chat/completions</span>
+              <button type="button" class="pill-btn" id="btnCopySnippet">Salin contoh</button>
+            </div>
+            <pre id="codeSnippet" class="code-box"></pre>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
 
-bind('btnConfirm', triggerConfirm);
-bind('btnReplay', triggerConfirm);
+  <nav class="mobile-nav" aria-label="Navigasi seluler">
+    <button type="button" class="mobile-tab" data-nav="overview" aria-current="page">
+      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>Ringkas</span>
+    </button>
+    <button type="button" class="mobile-tab" data-nav="billing">
+      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+      <span>Saldo</span>
+    </button>
+    <button type="button" class="mobile-tab" data-nav="pods">
+      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+      <span>Pod</span>
+    </button>
+    <button type="button" class="mobile-tab" data-nav="ai">
+      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4"/><path d="M7.5 21a4.5 4.5 0 0 1-1.8-8.63l8.67-8.67a2.12 2.12 0 1 1 3 3l-8.67 8.67A4.5 4.5 0 0 1 7.5 21Z"/><path d="m14 6 4 4"/></svg>
+      <span>AI</span>
+    </button>
+  </nav>
+</div>
 
-bind('btnDeploy', async () => {
-  const res = await api('/api/projects', { name: $('podName').value, template: $('podTemplate').value });
-  notify(`Pod ${res.deployment.name} berstatus ${res.deployment.status}.`);
-  await load();
-});
+<!-- 1-Time API Key Reveal Modal -->
+<div id="keyModalBackdrop" class="backdrop" hidden>
+  <div class="modal-card surface-overlay" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
+    <div class="modal-head">
+      <h2 id="keyModalTitle">Simpan API key Anda</h2>
+      <p>Key ini hanya ditampilkan sekali untuk memanggil gateway <code>/v1/chat/completions</code>.</p>
+    </div>
+    <div class="modal-body">
+      <div class="code-head">
+        <span class="meta">Bearer API Key (rahasia)</span>
+        <button type="button" class="pill-btn" id="btnCopyModalKey">Salin key</button>
+      </div>
+      <pre id="modalKeyValue" class="code-box"></pre>
+      <label class="checkbox-row" for="keyAckCheckbox">
+        <input type="checkbox" id="keyAckCheckbox">
+        <span>Saya sudah menyalin dan menyimpan API key ini</span>
+      </label>
+    </div>
+    <div class="modal-foot">
+      <span></span>
+      <button type="button" class="btn btn-primary" id="btnKeyModalContinue" disabled>Lanjut ke konsol</button>
+    </div>
+  </div>
+</div>
 
-bind('btnSendAI', async () => {
-  const res = await api('/api/ai', { prompt: $('aiPrompt').value });
-  $('aiOutput').textContent = `${res.reply}\n\n[model=${res.model} · upstream=${res.upstream} · tokens=${res.usage.total_tokens} · charged=${res.charged} · balance=${res.balance}]`;
-  notify(`AI selesai. Terpotong ${res.charged} kredit.`);
-  await load();
-});
+<!-- Create API Key Modal -->
+<div id="createKeyBackdrop" class="backdrop" hidden>
+  <div class="modal-card compact surface-overlay" role="dialog" aria-modal="true" aria-labelledby="createKeyTitle">
+    <div class="modal-head">
+      <h2 id="createKeyTitle">Buat API key baru</h2>
+      <p>Tambahkan batas kredit per key atau biarkan 0 untuk mengikuti saldo akun.</p>
+    </div>
+    <form id="createKeyForm" novalidate>
+      <div class="modal-body">
+        <div class="field">
+          <label for="newKeyName">Nama key</label>
+          <input id="newKeyName" type="text" value="cli-key" maxlength="32" required>
+        </div>
+        <div class="field">
+          <label for="newKeyBudget">Batas kredit (0 untuk tanpa batas per key)</label>
+          <input id="newKeyBudget" type="number" min="0" value="0">
+        </div>
+        <p class="field-error" id="createKeyErr" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="btnCreateKeyCancel">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btnCreateKeySubmit">Buat API key</button>
+      </div>
+    </form>
+  </div>
+</div>
 
-bind('btnFailAI', async () => {
-  try {
-    await api('/api/ai', { prompt: $('aiPrompt').value, simulateError: true });
-  } catch (e) {
-    $('aiOutput').textContent = `Simulated upstream error: ${e.message}`;
-    notify('Upstream gagal → kredit otomatis direfund (net charge = 0).');
-    await load();
-  }
-});
+<!-- Destructive Confirm Modal -->
+<div id="confirmBackdrop" class="backdrop" hidden>
+  <div class="modal-card compact surface-overlay" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-head">
+      <h2 id="confirmTitle">Konfirmasi tindakan</h2>
+      <p id="confirmDesc">Tindakan ini tidak dapat dibatalkan.</p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-secondary" id="btnConfirmCancel">Batal</button>
+      <button type="button" class="btn btn-destructive-confirm" id="btnConfirmOk">Ya, lanjutkan</button>
+    </div>
+  </div>
+</div>
 
-bind('btnCreateKey', async () => {
-  const res = await api('/api/keys', {
-    name: $('newKeyName').value || 'cli-key',
-    budgetLimit: parseInt($('newKeyBudget').value, 10) || 0,
-  });
-  showKeyBanner(res.rawKey, `API Key (${res.apiKey.name})`);
-  notify('API key baru dibuat.');
-  await load();
-});
+<!-- Right-side Pod Logs Drawer / Mobile Sheet -->
+<div id="logsDrawerBackdrop" class="drawer-wrap" hidden>
+  <aside class="drawer-card surface-overlay" role="dialog" aria-modal="true" aria-labelledby="drawerPodTitle">
+    <div class="modal-head">
+      <h2 id="drawerPodTitle">Log Pod</h2>
+      <p id="drawerPodMeta">-</p>
+    </div>
+    <div class="modal-body">
+      <div id="drawerHardeningFacts" class="hardening-facts"></div>
+      <div class="code-head">
+        <span class="meta">Output runtime</span>
+        <div class="inline-row">
+          <button type="button" class="pill-btn" id="btnDrawerRefresh">Muat ulang</button>
+          <button type="button" class="pill-btn" id="btnDrawerCopy">Salin log</button>
+        </div>
+      </div>
+      <pre id="drawerLogsPre" class="code-box">Memuat log…</pre>
+    </div>
+    <div class="modal-foot">
+      <span></span>
+      <button type="button" class="btn btn-secondary" id="btnDrawerClose">Tutup</button>
+    </div>
+  </aside>
+</div>
 
-load().catch(e => notify(e.message, true));
-</script>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
 </body>
 </html>

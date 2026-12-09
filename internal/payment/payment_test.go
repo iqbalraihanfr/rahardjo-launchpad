@@ -1,7 +1,11 @@
 package payment
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -53,5 +57,46 @@ func TestVerifyLocalHMAC(t *testing.T) {
 	staleTS := strconv.FormatInt(now.Add(10*time.Minute).Unix(), 10)
 	if err := VerifyLocalHMAC(secret, staleTS, body, SignLocalHMAC(secret, staleTS, body), now); err == nil {
 		t.Fatal("expected future timestamp skew rejection")
+	}
+}
+
+func TestCreateSumoPodSandboxPayment(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/payments" || r.Method != http.MethodPost {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("X-Api-Key") != "sp_test_key" {
+			t.Fatalf("missing X-Api-Key header")
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if body["currency"] != "IDR" || body["payment_method_type_code"] != "QRIS" {
+			t.Fatalf("unexpected payload: %v", body)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"payment_id":       "pay_sp_123",
+			"payment_link_url": "https://pay-sandbox.sumopod.com/p/pay_sp_123",
+			"payment_code":     "000201010212SUMOPODQR",
+		})
+	}))
+	defer ts.Close()
+
+	res, err := CreateSumoPodSandboxPayment(context.Background(), ts.URL+"/api/v1", "sp_test_key", "ORD-TEST1", 10000)
+	if err != nil {
+		t.Fatalf("create sandbox payment: %v", err)
+	}
+	if res.ProviderTxID != "pay_sp_123" || res.PaymentURL != "https://pay-sandbox.sumopod.com/p/pay_sp_123" || res.QRString != "000201010212SUMOPODQR" {
+		t.Fatalf("unexpected parsed result: %+v", res)
+	}
+}
+
+func TestVerifyWebhookToken(t *testing.T) {
+	if err := VerifyWebhookToken("whtok_secret123", "whtok_secret123"); err != nil {
+		t.Fatalf("expected valid webhook token, got: %v", err)
+	}
+	if err := VerifyWebhookToken("whtok_secret123", "whtok_wrong"); err == nil {
+		t.Fatal("expected mismatch webhook token to fail")
 	}
 }

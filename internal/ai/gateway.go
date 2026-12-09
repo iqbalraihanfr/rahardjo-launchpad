@@ -18,10 +18,12 @@ type ChatMessage struct {
 }
 
 type ChatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []ChatMessage `json:"messages"`
-	MaxTokens   int           `json:"max_tokens,omitempty"`
-	Temperature *float64      `json:"temperature,omitempty"`
+	Model               string        `json:"model"`
+	Messages            []ChatMessage `json:"messages"`
+	MaxTokens           int           `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int           `json:"max_completion_tokens,omitempty"`
+	Temperature         *float64      `json:"temperature,omitempty"`
+	ReasoningEffort     string        `json:"reasoning_effort,omitempty"`
 }
 
 type UsageInfo struct {
@@ -99,14 +101,18 @@ func (m *MockUpstream) ChatCompletion(_ context.Context, req ChatRequest) (ChatR
 
 // OpenAIUpstream forwards chat completion requests to an explicitly configured OpenAI-compatible API.
 type OpenAIUpstream struct {
-	BaseURL string
-	APIKey  string
-	Client  *http.Client
+	BaseURL                string
+	APIKey                 string
+	DefaultReasoningEffort string
+	Client                 *http.Client
 }
 
 func (o *OpenAIUpstream) Name() string { return "openai-compatible" }
 
 func (o *OpenAIUpstream) ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	if strings.TrimSpace(req.ReasoningEffort) == "" && strings.TrimSpace(o.DefaultReasoningEffort) != "" {
+		req.ReasoningEffort = strings.TrimSpace(o.DefaultReasoningEffort)
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return ChatResponse{}, err
@@ -120,7 +126,7 @@ func (o *OpenAIUpstream) ChatCompletion(ctx context.Context, req ChatRequest) (C
 
 	client := o.Client
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+		client = &http.Client{Timeout: 45 * time.Second}
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
@@ -128,7 +134,7 @@ func (o *OpenAIUpstream) ChatCompletion(ctx context.Context, req ChatRequest) (C
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 	if err != nil {
 		return ChatResponse{}, err
 	}

@@ -110,6 +110,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /assets/styles.css", s.handleAsset("assets/styles.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /assets/app.js", s.handleAsset("assets/app.js", "application/javascript; charset=utf-8"))
 
 	mux.HandleFunc("POST /api/register", s.handleRegister)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
@@ -144,7 +146,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 
 		host := strings.ToLower(strings.TrimSpace(r.Host))
 		if !s.isHostAllowed(host, r.URL.Path, r.Method, allowedHosts) {
@@ -209,10 +211,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"db":      "ok",
-		"runtime": s.runner.Mode(),
-		"appEnv":  s.cfg.AppEnv,
+		"status":         "ok",
+		"db":             "ok",
+		"runtime":        s.runner.Mode(),
+		"appEnv":         s.cfg.AppEnv,
+		"sumoPodSandbox": s.cfg.HasSumoPodSandbox(),
+		"liveAIUpstream": s.cfg.HasLiveAIUpstream(),
+		"aiModel":        s.cfg.AIUpstreamModel,
 	})
 }
 
@@ -220,6 +225,20 @@ func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(web.IndexHTML)
+}
+
+func (s *Server) handleAsset(name, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		data, err := web.AssetsFS.ReadFile(name)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "Asset not found")
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	}
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, rawToken string, maxAge int) {
@@ -427,6 +446,12 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			"liveAIUpstream":        s.cfg.HasLiveAIUpstream(),
 			"podDeployCost":         s.cfg.PodDeployCost,
 			"aiRequestCost":         s.cfg.AIRequestCost,
+			"aiModel":               s.cfg.AIUpstreamModel,
+			"aiUpstreamName":        s.aiUpstream.Name(),
+			"aiReasoningEffort":     s.cfg.EffectiveReasoningEffort(),
+			"webhookUrl":            s.cfg.AppOrigin + "/api/webhooks/sumopod",
+			"minTopupAmount":        s.cfg.MinTopupAmount(),
+			"defaultTopupAmount":    s.cfg.DefaultTopupAmount(),
 		},
 	})
 }
@@ -491,11 +516,16 @@ func (s *Server) handleCreateTopup(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in, 8*1024) {
 		return
 	}
-	if in.Amount == 0 {
-		in.Amount = 100
+	minTopup := s.cfg.MinTopupAmount()
+	maxTopup := int64(100000)
+	if s.cfg.HasSumoPodSandbox() {
+		maxTopup = 1000000
 	}
-	if in.Amount < 10 || in.Amount > 100000 {
-		writeError(w, http.StatusBadRequest, "Top-up amount must be between 10 and 100000 credits")
+	if in.Amount == 0 {
+		in.Amount = s.cfg.DefaultTopupAmount()
+	}
+	if in.Amount < minTopup || in.Amount > maxTopup {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("Top-up amount must be between %d and %d", minTopup, maxTopup))
 		return
 	}
 
@@ -545,12 +575,19 @@ func (s *Server) handleSumoPodWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid webhook body")
 		return
 	}
-	svixID := r.Header.Get("svix-id")
-	svixTS := r.Header.Get("svix-timestamp")
-	svixSig := r.Header.Get("svix-signature")
-	if err := payment.VerifySvixSignature(secret, svixID, svixTS, rawBody, svixSig, s.now()); err != nil {
-		writeError(w, http.StatusUnauthorized, "Invalid SumoPod webhook signature")
-		return
+	svixID := strings.TrimSpace(r.Header.Get("svix-id"))
+	if strings.HasPrefix(secret, "whtok_") {
+		if err := payment.VerifyWebhookToken(secret, r.Header.Get("X-Webhook-Token")); err != nil {
+			writeError(w, http.StatusUnauthorized, "Invalid SumoPod webhook token")
+			return
+		}
+	} else {
+		svixTS := r.Header.Get("svix-timestamp")
+		svixSig := r.Header.Get("svix-signature")
+		if err := payment.VerifySvixSignature(secret, svixID, svixTS, rawBody, svixSig, s.now()); err != nil {
+			writeError(w, http.StatusUnauthorized, "Invalid SumoPod webhook signature")
+			return
+		}
 	}
 
 	var payload map[string]any
@@ -590,10 +627,18 @@ func (s *Server) handleSumoPodWebhook(w http.ResponseWriter, r *http.Request) {
 	if amount == 0 && data != nil {
 		amount = pickInt64(data, "amount")
 	}
+	eventID := svixID
+	if eventID == "" {
+		if providerTxID != "" {
+			eventID = "whtok-" + providerTxID
+		} else {
+			eventID = "whtok-" + orderID
+		}
+	}
 
-	applied, bal, err := s.store.ApplyPaymentWebhook(r.Context(), newID("ldg"), "sumopod", orderID, svixID, providerTxID, amount, map[string]any{
-		"svix_id": svixID,
-		"source":  "sumopod-webhook",
+	applied, bal, err := s.store.ApplyPaymentWebhook(r.Context(), newID("ldg"), "sumopod", orderID, eventID, providerTxID, amount, map[string]any{
+		"event_id": eventID,
+		"source":   "sumopod-webhook",
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "Order not found")
@@ -611,7 +656,7 @@ func (s *Server) handleSumoPodWebhook(w http.ResponseWriter, r *http.Request) {
 		"applied": applied,
 		"balance": bal,
 		"orderId": orderID,
-		"eventId": svixID,
+		"eventId": eventID,
 	})
 }
 
@@ -881,7 +926,7 @@ func (s *Server) handleStopPod(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dep)
 }
 
-func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKeyID string, req ai.ChatRequest) (ai.ChatResponse, int64, int64, int, string) {
+func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKeyID string, req ai.ChatRequest, simulateErr bool) (ai.ChatResponse, int64, int64, int, string) {
 	if len(req.Messages) == 0 {
 		return ai.ChatResponse{}, 0, 0, http.StatusBadRequest, "messages must contain at least one item"
 	}
@@ -896,7 +941,8 @@ func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKe
 	if totalBytes > 4000 {
 		return ai.ChatResponse{}, 0, 0, http.StatusBadRequest, "prompt exceeds 4000 bytes limit"
 	}
-	if strings.TrimSpace(req.Model) == "" {
+	reqModel := strings.TrimSpace(req.Model)
+	if reqModel == "" || (s.cfg.HasLiveAIUpstream() && (strings.EqualFold(reqModel, "gpt-4o-mini") || strings.EqualFold(reqModel, "default"))) {
 		req.Model = s.cfg.AIUpstreamModel
 	}
 
@@ -912,8 +958,15 @@ func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKe
 		return ai.ChatResponse{}, 0, 0, http.StatusInternalServerError, "Failed to reserve credits"
 	}
 
-	resp, err := s.aiUpstream.ChatCompletion(ctx, req)
+	var resp ai.ChatResponse
+	var err error
+	if simulateErr {
+		err = errors.New("simulated upstream outage (502)")
+	} else {
+		resp, err = s.aiUpstream.ChatCompletion(ctx, req)
+	}
 	if err != nil {
+		log.Printf("ai upstream error (%s): %v", usageID, err)
 		refCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		refundBal, _ := s.store.RefundAIUsage(refCtx, usageID, newID("ldg"), user.ID, apiKeyID, reserved, err.Error())
@@ -943,13 +996,11 @@ func (s *Server) handlePlaygroundAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	content := strings.TrimSpace(in.Prompt)
-	if in.SimulateError && s.cfg.AllowSandboxSimulator {
-		content = "[SIMULATE_UPSTREAM_ERROR] " + content
-	}
+	simulateErr := in.SimulateError && s.cfg.AllowSandboxSimulator
 	resp, charged, bal, code, errMsg := s.executeAICompletion(r.Context(), u, "", ai.ChatRequest{
 		Model:    in.Model,
 		Messages: []ai.ChatMessage{{Role: "user", Content: content}},
-	})
+	}, simulateErr)
 	if code != http.StatusOK {
 		writeJSON(w, code, map[string]any{"error": errMsg, "balance": bal, "refunded": code == http.StatusBadGateway})
 		return
@@ -977,7 +1028,7 @@ func (s *Server) handleOpenAICompletions(w http.ResponseWriter, r *http.Request)
 	if !decodeJSON(w, r, &req, 32*1024) {
 		return
 	}
-	resp, charged, bal, code, errMsg := s.executeAICompletion(r.Context(), u, keyRow.ID, req)
+	resp, charged, bal, code, errMsg := s.executeAICompletion(r.Context(), u, keyRow.ID, req, false)
 	if code != http.StatusOK {
 		w.Header().Set("X-Launchpad-Balance", strconv.FormatInt(bal, 10))
 		writeJSON(w, code, map[string]any{
@@ -1038,8 +1089,12 @@ func pickInt64(m map[string]any, keys ...string) int64 {
 		case int64:
 			return v
 		case string:
-			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+			raw := strings.TrimSpace(v)
+			if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
 				return n
+			}
+			if f, err := strconv.ParseFloat(raw, 64); err == nil {
+				return int64(f)
 			}
 		}
 	}

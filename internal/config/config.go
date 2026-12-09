@@ -20,10 +20,12 @@ type Config struct {
 	SumoPodPayBaseURL       string
 	SumoPodPayAPIKey        string
 	SumoPodPayWebhookSecret string
+	SumoPodMinTopup         int64
 	LocalDocker             bool
 	AIUpstreamURL           string
 	AIUpstreamKey           string
 	AIUpstreamModel         string
+	AIReasoningEffort       string
 	PodDeployCost           int64
 	AIRequestCost           int64
 	DisableRateLimit        bool
@@ -46,10 +48,12 @@ func Load() Config {
 		SumoPodPayBaseURL:       strings.TrimRight(envOr("SUMOPOD_PAY_BASE_URL", "https://api-pay-sandbox.sumopod.com/api/v1"), "/"),
 		SumoPodPayAPIKey:        strings.TrimSpace(os.Getenv("SUMOPOD_PAY_API_KEY")),
 		SumoPodPayWebhookSecret: strings.TrimSpace(os.Getenv("SUMOPOD_PAY_WEBHOOK_SECRET")),
+		SumoPodMinTopup:         envInt64("SUMOPOD_MIN_TOPUP", 1000),
 		LocalDocker:             os.Getenv("LAUNCHPAD_LOCAL_DOCKER") == "1",
 		AIUpstreamURL:           strings.TrimRight(strings.TrimSpace(os.Getenv("AI_UPSTREAM_URL")), "/"),
 		AIUpstreamKey:           strings.TrimSpace(os.Getenv("AI_UPSTREAM_KEY")),
 		AIUpstreamModel:         envOr("AI_UPSTREAM_MODEL", "gpt-4o-mini"),
+		AIReasoningEffort:       strings.TrimSpace(os.Getenv("AI_REASONING_EFFORT")),
 		PodDeployCost:           envInt64("POD_DEPLOY_COST", 10),
 		AIRequestCost:           envInt64("AI_REQUEST_COST", 8),
 		DisableRateLimit:        os.Getenv("DISABLE_RATE_LIMIT") == "1",
@@ -118,6 +122,39 @@ func (c Config) HasSumoPodSandbox() bool {
 // HasLiveAIUpstream reports whether an external OpenAI-compatible AI upstream is configured.
 func (c Config) HasLiveAIUpstream() bool {
 	return c.AIUpstreamURL != "" && c.AIUpstreamKey != ""
+}
+
+// EffectiveReasoningEffort returns the configured reasoning effort, defaulting to "low" for Google AI Studio.
+func (c Config) EffectiveReasoningEffort() string {
+	if strings.TrimSpace(c.AIReasoningEffort) != "" {
+		return strings.TrimSpace(c.AIReasoningEffort)
+	}
+	if strings.Contains(strings.ToLower(c.AIUpstreamURL), "generativelanguage.googleapis.com") {
+		return "low"
+	}
+	return ""
+}
+
+// MinTopupAmount returns the minimum allowed top-up in credits/IDR based on the active payment provider.
+func (c Config) MinTopupAmount() int64 {
+	if c.HasSumoPodSandbox() {
+		if c.SumoPodMinTopup > 0 {
+			return c.SumoPodMinTopup
+		}
+		return 1000
+	}
+	return 10
+}
+
+// DefaultTopupAmount returns the default top-up amount suited to the active payment provider.
+func (c Config) DefaultTopupAmount() int64 {
+	if c.HasSumoPodSandbox() {
+		if min := c.MinTopupAmount(); min > 10000 {
+			return min
+		}
+		return 10000
+	}
+	return 100
 }
 
 func envOr(key, fallback string) string {

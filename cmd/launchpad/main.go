@@ -45,7 +45,11 @@ func main() {
 
 	var aiUpstream ai.Upstream = &ai.MockUpstream{AllowSimulatedFailure: cfg.AllowSandboxSimulator}
 	if cfg.HasLiveAIUpstream() {
-		aiUpstream = &ai.OpenAIUpstream{BaseURL: cfg.AIUpstreamURL, APIKey: cfg.AIUpstreamKey}
+		aiUpstream = &ai.OpenAIUpstream{
+			BaseURL:                cfg.AIUpstreamURL,
+			APIKey:                 cfg.AIUpstreamKey,
+			DefaultReasoningEffort: cfg.EffectiveReasoningEffort(),
+		}
 	}
 
 	srv := &http.Server{
@@ -53,7 +57,7 @@ func main() {
 		Handler:           server.New(cfg, st, podRunner, aiUpstream).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 

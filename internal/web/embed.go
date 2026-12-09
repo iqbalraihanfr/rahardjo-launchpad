@@ -1,6 +1,9 @@
 package web
 
-import _ "embed"
+import "embed"
 
 //go:embed index.html
 var IndexHTML []byte
+
+//go:embed assets
+var AssetsFS embed.FS

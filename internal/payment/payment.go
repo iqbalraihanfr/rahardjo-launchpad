@@ -75,9 +75,9 @@ func CreateSumoPodSandboxPayment(ctx context.Context, baseURL, apiKey, orderID s
 	}
 
 	return SumoPodPaymentResult{
-		ProviderTxID: firstString(obj, "id", "payment_id", "transaction_id"),
-		PaymentURL:   firstString(obj, "payment_url", "checkout_url", "redirect_url", "url"),
-		QRString:     firstString(obj, "qr_string", "qris", "qr_code"),
+		ProviderTxID: firstString(obj, "payment_id", "id", "transaction_id"),
+		PaymentURL:   firstString(obj, "payment_link_url", "payment_url", "checkout_url", "redirect_url", "url"),
+		QRString:     firstString(obj, "payment_code", "qr_string", "qris", "qr_code"),
 	}, nil
 }
 
@@ -104,13 +104,30 @@ func parseTimestamp(ts string, now time.Time) error {
 
 func decodeSvixSecret(secret string) ([]byte, error) {
 	if strings.HasPrefix(secret, "whsec_") {
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
+		raw := strings.TrimPrefix(secret, "whsec_")
+		decoded, err := base64.StdEncoding.DecodeString(raw)
 		if err != nil {
-			return nil, fmt.Errorf("decode whsec secret: %w", err)
+			decoded, err = base64.RawStdEncoding.DecodeString(raw)
+			if err != nil {
+				return nil, fmt.Errorf("decode whsec secret: %w", err)
+			}
 		}
 		return decoded, nil
 	}
 	return []byte(secret), nil
+}
+
+// VerifyWebhookToken verifies SumoPod's static X-Webhook-Token header (whtok_...) in constant time.
+func VerifyWebhookToken(secret, provided string) error {
+	s := strings.TrimSpace(secret)
+	p := strings.TrimSpace(provided)
+	if s == "" {
+		return errors.New("webhook token secret not configured")
+	}
+	if p == "" || len(p) != len(s) || subtle.ConstantTimeCompare([]byte(p), []byte(s)) != 1 {
+		return errors.New("invalid webhook token")
+	}
+	return nil
 }
 
 // SignSvixSignature produces a Svix v1 signature header (used by tests and signed local replay).
