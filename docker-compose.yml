@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-launchpad}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-launchpad}
+      POSTGRES_DB: ${POSTGRES_DB:-launchpad}
+    mem_limit: 512m
+    volumes:
+      - launchpad_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-launchpad} -d ${POSTGRES_DB:-launchpad}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  launchpad:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: 0.5
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PORT: "8080"
+      APP_ENV: ${APP_ENV:-development}
+      APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:8080}
+      DATABASE_URL: postgres://${POSTGRES_USER:-launchpad}:${POSTGRES_PASSWORD:-launchpad}@postgres:5432/${POSTGRES_DB:-launchpad}?sslmode=disable
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-dev-local-webhook-secret}
+      ALLOW_SANDBOX_SIMULATOR: ${ALLOW_SANDBOX_SIMULATOR:-1}
+      SUMOPOD_PAY_BASE_URL: ${SUMOPOD_PAY_BASE_URL:-https://api-pay-sandbox.sumopod.com/api/v1}
+      SUMOPOD_PAY_API_KEY: ${SUMOPOD_PAY_API_KEY:-}
+      SUMOPOD_PAY_WEBHOOK_SECRET: ${SUMOPOD_PAY_WEBHOOK_SECRET:-}
+      LAUNCHPAD_LOCAL_DOCKER: "0"
+      AI_UPSTREAM_URL: ${AI_UPSTREAM_URL:-}
+      AI_UPSTREAM_KEY: ${AI_UPSTREAM_KEY:-}
+      AI_UPSTREAM_MODEL: ${AI_UPSTREAM_MODEL:-gpt-4o-mini}
+
+volumes:
+  launchpad_pgdata:

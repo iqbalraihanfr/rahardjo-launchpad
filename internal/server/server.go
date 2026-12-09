@@ -1,0 +1,1047 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"rahardjo.dev/launchpad/internal/ai"
+	"rahardjo.dev/launchpad/internal/config"
+	"rahardjo.dev/launchpad/internal/payment"
+	"rahardjo.dev/launchpad/internal/runner"
+	"rahardjo.dev/launchpad/internal/store"
+	"rahardjo.dev/launchpad/internal/web"
+)
+
+var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,23}$`)
+
+const maxActivePodsPerUser = 3
+
+type Server struct {
+	cfg         config.Config
+	store       *store.Store
+	runner      runner.Runner
+	aiUpstream  ai.Upstream
+	authLimiter *RateLimiter
+	mutLimiter  *RateLimiter
+	now         func() time.Time
+}
+
+func New(cfg config.Config, st *store.Store, r runner.Runner, up ai.Upstream) *Server {
+	var authLim, mutLim *RateLimiter
+	if !cfg.DisableRateLimit {
+		authLim = NewRateLimiter(20, time.Minute)
+		mutLim = NewRateLimiter(90, time.Minute)
+	}
+	return &Server{
+		cfg:         cfg,
+		store:       st,
+		runner:      r,
+		aiUpstream:  up,
+		authLimiter: authLim,
+		mutLimiter:  mutLim,
+		now:         time.Now,
+	}
+}
+
+func newID(prefix string) string {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return prefix + "_" + hex.EncodeToString(b)
+}
+
+func randomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func sha256Hex(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
+	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		writeError(w, http.StatusUnsupportedMediaType, "Expected application/json")
+		return false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return false
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "Trailing JSON data is not allowed")
+		return false
+	}
+	return true
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /{$}", s.handleIndex)
+
+	mux.HandleFunc("POST /api/register", s.handleRegister)
+	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("POST /api/logout", s.handleLogout)
+	mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
+
+	mux.HandleFunc("POST /api/keys", s.handleCreateKey)
+	mux.HandleFunc("POST /api/keys/{id}/revoke", s.handleRevokeKey)
+
+	mux.HandleFunc("POST /api/topups", s.handleCreateTopup)
+	mux.HandleFunc("POST /api/webhooks/sumopod", s.handleSumoPodWebhook)
+	mux.HandleFunc("POST /api/webhooks/sandbox", s.handleSandboxWebhook)
+	mux.HandleFunc("POST /api/sandbox/confirm", s.handleSandboxConfirm)
+
+	mux.HandleFunc("POST /api/projects", s.handleDeployPod)
+	mux.HandleFunc("GET /api/projects/{id}", s.handleGetPod)
+	mux.HandleFunc("GET /api/projects/{id}/logs", s.handlePodLogs)
+	mux.HandleFunc("POST /api/projects/{id}/stop", s.handleStopPod)
+
+	mux.HandleFunc("POST /api/ai", s.handlePlaygroundAI)
+	mux.HandleFunc("POST /v1/chat/completions", s.handleOpenAICompletions)
+	mux.HandleFunc("GET /v1/models", s.handleOpenAIModels)
+	mux.HandleFunc("GET /v1/balance", s.handleOpenAIBalance)
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "Not found")
+	})
+
+	allowedHosts := s.cfg.AllowedHosts()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+
+		host := strings.ToLower(strings.TrimSpace(r.Host))
+		if !s.isHostAllowed(host, r.URL.Path, r.Method, allowedHosts) {
+			writeError(w, http.StatusForbidden, "Host not allowed")
+			return
+		}
+
+		isMutating := r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete
+		isWebhook := strings.HasPrefix(r.URL.Path, "/api/webhooks/")
+		isBearerAPI := strings.HasPrefix(r.URL.Path, "/v1/")
+
+		if isMutating && !isWebhook && !isBearerAPI {
+			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+				localOrigin := "http://" + host
+				if !strings.EqualFold(origin, s.cfg.AppOrigin) && (s.cfg.IsProduction() || !strings.EqualFold(origin, localOrigin)) {
+					writeError(w, http.StatusForbidden, "Origin not allowed")
+					return
+				}
+			}
+		}
+
+		ip := clientIP(r)
+		now := s.now()
+		if r.URL.Path == "/api/register" || r.URL.Path == "/api/login" {
+			if !s.authLimiter.Allow(ip, now) {
+				writeError(w, http.StatusTooManyRequests, "Too many auth attempts; retry shortly")
+				return
+			}
+		} else if isMutating && !isWebhook {
+			if !s.mutLimiter.Allow(ip, now) {
+				writeError(w, http.StatusTooManyRequests, "Rate limit exceeded; retry shortly")
+				return
+			}
+		}
+
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) isHostAllowed(host, path, method string, allowed map[string]bool) bool {
+	if allowed[host] {
+		return true
+	}
+	if method == http.MethodGet && path == "/healthz" {
+		if strings.HasPrefix(host, "127.0.0.1") || strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "[::1]") {
+			return true
+		}
+	}
+	if !s.cfg.IsProduction() {
+		if strings.HasPrefix(host, "127.0.0.1:") || strings.HasPrefix(host, "localhost:") || host == "127.0.0.1" || host == "localhost" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.store.Ping(ctx); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "degraded", "db": "error"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"db":      "ok",
+		"runtime": s.runner.Mode(),
+		"appEnv":  s.cfg.AppEnv,
+	})
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(web.IndexHTML)
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, rawToken string, maxAge int) {
+	sameSite := http.SameSiteStrictMode
+	if s.cfg.IsHTTPS() {
+		sameSite = http.SameSiteLaxMode
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.cfg.CookieName(),
+		Value:    rawToken,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   s.cfg.IsHTTPS(),
+		SameSite: sameSite,
+	})
+}
+
+func (s *Server) issueSession(ctx context.Context, w http.ResponseWriter, r *http.Request, userID string) error {
+	if old, err := r.Cookie(s.cfg.CookieName()); err == nil && old.Value != "" {
+		_ = s.store.DeleteSession(ctx, sha256Hex(old.Value))
+	}
+	rawToken := randomHex(32)
+	if err := s.store.CreateSession(ctx, sha256Hex(rawToken), userID, s.now().Add(24*time.Hour)); err != nil {
+		return err
+	}
+	s.setSessionCookie(w, rawToken, 86400)
+	return nil
+}
+
+func (s *Server) requireSessionUser(w http.ResponseWriter, r *http.Request) (store.User, bool) {
+	c, err := r.Cookie(s.cfg.CookieName())
+	if err != nil || strings.TrimSpace(c.Value) == "" {
+		writeError(w, http.StatusUnauthorized, "Authentication required")
+		return store.User{}, false
+	}
+	u, err := s.store.GetUserBySessionTokenHash(r.Context(), sha256Hex(c.Value))
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "Session expired or invalid")
+		return store.User{}, false
+	}
+	return u, true
+}
+
+func (s *Server) requireAPIKeyUser(w http.ResponseWriter, r *http.Request) (store.User, store.APIKey, bool) {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if !strings.HasPrefix(auth, "Bearer ") {
+		writeError(w, http.StatusUnauthorized, "Missing Authorization: Bearer <API_KEY>")
+		return store.User{}, store.APIKey{}, false
+	}
+	rawKey := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	if rawKey == "" {
+		writeError(w, http.StatusUnauthorized, "Empty API key")
+		return store.User{}, store.APIKey{}, false
+	}
+	u, k, err := s.store.AuthenticateAPIKey(r.Context(), sha256Hex(rawKey))
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "Invalid or revoked API key")
+		return store.User{}, store.APIKey{}, false
+	}
+	return u, k, true
+}
+
+func (s *Server) generateAPIKey(ctx context.Context, userID, name string, budgetLimit int64) (string, store.APIKey, error) {
+	rawKey := "sk-rlp-" + randomHex(20)
+	k, err := s.store.CreateAPIKey(ctx, store.APIKey{
+		ID:          newID("key"),
+		UserID:      userID,
+		Name:        name,
+		KeyPrefix:   rawKey[:14],
+		KeyHash:     sha256Hex(rawKey),
+		BudgetLimit: budgetLimit,
+	})
+	return rawKey, k, err
+}
+
+func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &in, 8*1024) {
+		return
+	}
+	username := strings.ToLower(strings.TrimSpace(in.Username))
+	if !slugRE.MatchString(username) {
+		writeError(w, http.StatusBadRequest, "Username must be 3-24 lowercase letters, digits, or hyphens")
+		return
+	}
+	if len(in.Password) < 8 || len(in.Password) > 72 {
+		writeError(w, http.StatusBadRequest, "Password must be 8-72 characters")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to process password")
+		return
+	}
+	u, err := s.store.CreateUser(r.Context(), newID("usr"), username, string(hash))
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, http.StatusConflict, "Username already exists")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to create account")
+		return
+	}
+
+	rawKey, _, err := s.generateAPIKey(r.Context(), u.ID, "default", 0)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to provision API key")
+		return
+	}
+	if err := s.issueSession(r.Context(), w, r, u.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to create session")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"user":   u,
+		"apiKey": rawKey,
+	})
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &in, 8*1024) {
+		return
+	}
+	username := strings.ToLower(strings.TrimSpace(in.Username))
+	u, err := s.store.GetUserByUsername(r.Context(), username)
+	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(in.Password)) != nil {
+		writeError(w, http.StatusUnauthorized, "Invalid username or password")
+		return
+	}
+	if err := s.issueSession(r.Context(), w, r, u.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to start session")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": u})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(s.cfg.CookieName()); err == nil && c.Value != "" {
+		_ = s.store.DeleteSession(r.Context(), sha256Hex(c.Value))
+	}
+	s.setSessionCookie(w, "", -1)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	deployments, err := s.store.ListDeployments(ctx, u.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to load deployments")
+		return
+	}
+	for i := range deployments {
+		if deployments[i].Runtime == "local-docker" && deployments[i].Status == "running" && s.runner.Mode() == "local-docker" {
+			running, _ := s.runner.Inspect(ctx, deployments[i].ContainerName)
+			if !running {
+				if updated, err := s.store.UpdateDeploymentStatus(ctx, u.ID, deployments[i].ID, "stopped", true); err == nil {
+					deployments[i] = updated
+				}
+			}
+		}
+	}
+
+	keys, err := s.store.ListAPIKeys(ctx, u.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to load API keys")
+		return
+	}
+	ledger, err := s.store.ListLedger(ctx, u.ID, 30)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to load ledger")
+		return
+	}
+	payments, err := s.store.ListPayments(ctx, u.ID, 20)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to load payments")
+		return
+	}
+
+	advisor := runner.ComputeSecurityAdvisor(s.cfg.AppEnv, s.runner.Mode())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":            u,
+		"deployments":     deployments,
+		"templates":       s.runner.Templates(),
+		"apiKeys":         keys,
+		"ledger":          ledger,
+		"payments":        payments,
+		"securityAdvisor": advisor,
+		"config": map[string]any{
+			"appEnv":                s.cfg.AppEnv,
+			"runnerMode":            s.runner.Mode(),
+			"allowSandboxSimulator": s.cfg.AllowSandboxSimulator,
+			"sumoPodSandbox":        s.cfg.HasSumoPodSandbox(),
+			"liveAIUpstream":        s.cfg.HasLiveAIUpstream(),
+			"podDeployCost":         s.cfg.PodDeployCost,
+			"aiRequestCost":         s.cfg.AIRequestCost,
+		},
+	})
+}
+
+func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Name        string `json:"name"`
+		BudgetLimit int64  `json:"budgetLimit"`
+	}
+	if !decodeJSON(w, r, &in, 8*1024) {
+		return
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = "api-key"
+	}
+	if len(name) > 32 || in.BudgetLimit < 0 {
+		writeError(w, http.StatusBadRequest, "Invalid API key parameters")
+		return
+	}
+	rawKey, keyRow, err := s.generateAPIKey(r.Context(), u.ID, name, in.BudgetLimit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to create API key")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"apiKey": keyRow,
+		"rawKey": rawKey,
+	})
+}
+
+func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	keyID := r.PathValue("id")
+	err := s.store.RevokeAPIKey(r.Context(), u.ID, keyID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "API key not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to revoke API key")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleCreateTopup(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Amount int64 `json:"amount"`
+	}
+	if !decodeJSON(w, r, &in, 8*1024) {
+		return
+	}
+	if in.Amount == 0 {
+		in.Amount = 100
+	}
+	if in.Amount < 10 || in.Amount > 100000 {
+		writeError(w, http.StatusBadRequest, "Top-up amount must be between 10 and 100000 credits")
+		return
+	}
+
+	orderID := "ORD-" + strings.ToUpper(randomHex(6))
+	provider := "sandbox"
+	var txID, payURL, qrStr string
+
+	if s.cfg.HasSumoPodSandbox() {
+		res, err := payment.CreateSumoPodSandboxPayment(r.Context(), s.cfg.SumoPodPayBaseURL, s.cfg.SumoPodPayAPIKey, orderID, in.Amount)
+		if err != nil {
+			log.Printf("sumopod sandbox create payment error: %v", err)
+			writeError(w, http.StatusBadGateway, "SumoPod Sandbox rejected payment creation")
+			return
+		}
+		provider = "sumopod"
+		txID = res.ProviderTxID
+		payURL = res.PaymentURL
+		qrStr = res.QRString
+	}
+
+	p, err := s.store.CreatePayment(r.Context(), store.Payment{
+		ID:           newID("pay"),
+		UserID:       u.ID,
+		Provider:     provider,
+		OrderID:      orderID,
+		ProviderTxID: txID,
+		Amount:       in.Amount,
+		Status:       "pending",
+		PaymentURL:   payURL,
+		QRString:     qrStr,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to record payment order")
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) handleSumoPodWebhook(w http.ResponseWriter, r *http.Request) {
+	secret := s.cfg.SumoPodPayWebhookSecret
+	if strings.TrimSpace(secret) == "" {
+		writeError(w, http.StatusServiceUnavailable, "SumoPod webhook secret not configured")
+		return
+	}
+	rawBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64*1024))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid webhook body")
+		return
+	}
+	svixID := r.Header.Get("svix-id")
+	svixTS := r.Header.Get("svix-timestamp")
+	svixSig := r.Header.Get("svix-signature")
+	if err := payment.VerifySvixSignature(secret, svixID, svixTS, rawBody, svixSig, s.now()); err != nil {
+		writeError(w, http.StatusUnauthorized, "Invalid SumoPod webhook signature")
+		return
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(rawBody, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON webhook payload")
+		return
+	}
+	data, _ := payload["data"].(map[string]any)
+	eventType := pickStr(payload, "event", "type", "status")
+	if eventType == "" && data != nil {
+		eventType = pickStr(data, "event", "type", "status")
+	}
+	if eventType != "" && eventType != "payment.completed" && eventType != "completed" && eventType != "paid" {
+		writeJSON(w, http.StatusOK, map[string]any{"ignored": true, "event": eventType})
+		return
+	}
+
+	orderID := pickStr(payload, "order_id")
+	if orderID == "" && data != nil {
+		orderID = pickStr(data, "order_id")
+		if orderID == "" {
+			if meta, ok := data["metadata"].(map[string]any); ok {
+				orderID = pickStr(meta, "order_id")
+			}
+		}
+	}
+	if orderID == "" {
+		writeError(w, http.StatusBadRequest, "Missing order_id in webhook payload")
+		return
+	}
+
+	providerTxID := pickStr(payload, "payment_id", "transaction_id", "id")
+	if providerTxID == "" && data != nil {
+		providerTxID = pickStr(data, "payment_id", "transaction_id", "id")
+	}
+	amount := pickInt64(payload, "amount")
+	if amount == 0 && data != nil {
+		amount = pickInt64(data, "amount")
+	}
+
+	applied, bal, err := s.store.ApplyPaymentWebhook(r.Context(), newID("ldg"), "sumopod", orderID, svixID, providerTxID, amount, map[string]any{
+		"svix_id": svixID,
+		"source":  "sumopod-webhook",
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "Order not found")
+		return
+	}
+	if errors.Is(err, store.ErrAmountMismatch) {
+		writeError(w, http.StatusConflict, "Amount mismatch")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to apply payment webhook")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied": applied,
+		"balance": bal,
+		"orderId": orderID,
+		"eventId": svixID,
+	})
+}
+
+func (s *Server) handleSandboxWebhook(w http.ResponseWriter, r *http.Request) {
+	rawBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64*1024))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid webhook body")
+		return
+	}
+	ts := r.Header.Get("X-Launchpad-Timestamp")
+	sig := r.Header.Get("X-Launchpad-Signature")
+	if err := payment.VerifyLocalHMAC(s.cfg.WebhookSecret, ts, rawBody, sig, s.now()); err != nil {
+		writeError(w, http.StatusUnauthorized, "Invalid webhook signature")
+		return
+	}
+	var in struct {
+		EventID      string `json:"event_id"`
+		OrderID      string `json:"order_id"`
+		ProviderTxID string `json:"provider_tx_id"`
+		Amount       int64  `json:"amount"`
+		Status       string `json:"status"`
+	}
+	if err := json.Unmarshal(rawBody, &in); err != nil || strings.TrimSpace(in.OrderID) == "" || strings.TrimSpace(in.EventID) == "" {
+		writeError(w, http.StatusBadRequest, "order_id and event_id are required")
+		return
+	}
+	if in.Status != "" && in.Status != "completed" {
+		writeJSON(w, http.StatusOK, map[string]any{"ignored": true, "status": in.Status})
+		return
+	}
+
+	applied, bal, err := s.store.ApplyPaymentWebhook(r.Context(), newID("ldg"), "sandbox", in.OrderID, in.EventID, in.ProviderTxID, in.Amount, map[string]any{
+		"event_id": in.EventID,
+		"source":   "signed-sandbox-webhook",
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "Order not found")
+		return
+	}
+	if errors.Is(err, store.ErrAmountMismatch) {
+		writeError(w, http.StatusConflict, "Amount mismatch")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to apply webhook")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied": applied,
+		"balance": bal,
+		"orderId": in.OrderID,
+		"eventId": in.EventID,
+	})
+}
+
+func (s *Server) handleSandboxConfirm(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.AllowSandboxSimulator {
+		writeError(w, http.StatusNotFound, "Sandbox simulator is disabled")
+		return
+	}
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		OrderID string `json:"orderId"`
+	}
+	if !decodeJSON(w, r, &in, 8*1024) {
+		return
+	}
+	p, err := s.store.GetPaymentForUser(r.Context(), u.ID, strings.TrimSpace(in.OrderID))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "Order not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to query order")
+		return
+	}
+
+	eventID := "evt-" + p.OrderID
+	payloadBytes, _ := json.Marshal(map[string]any{
+		"event_id":       eventID,
+		"order_id":       p.OrderID,
+		"provider_tx_id": "simtx-" + p.OrderID,
+		"amount":         p.Amount,
+		"status":         "completed",
+	})
+	now := s.now()
+	ts := strconv.FormatInt(now.Unix(), 10)
+	sig := payment.SignLocalHMAC(s.cfg.WebhookSecret, ts, payloadBytes)
+	if err := payment.VerifyLocalHMAC(s.cfg.WebhookSecret, ts, payloadBytes, sig, now); err != nil {
+		writeError(w, http.StatusInternalServerError, "Self-signed webhook verification failed")
+		return
+	}
+
+	applied, bal, err := s.store.ApplyPaymentWebhook(r.Context(), newID("ldg"), p.Provider, p.OrderID, eventID, "simtx-"+p.OrderID, p.Amount, map[string]any{
+		"event_id": eventID,
+		"source":   "signed-simulator-replay",
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to settle top-up")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied":      applied,
+		"balance":      bal,
+		"orderId":      p.OrderID,
+		"eventId":      eventID,
+		"signedReplay": true,
+	})
+}
+
+func (s *Server) handleDeployPod(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Name     string `json:"name"`
+		Template string `json:"template"`
+	}
+	if !decodeJSON(w, r, &in, 8*1024) {
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(in.Name))
+	if !slugRE.MatchString(name) {
+		writeError(w, http.StatusBadRequest, "Pod name must be 3-24 lowercase letters, digits, or hyphens")
+		return
+	}
+	templateID := strings.TrimSpace(in.Template)
+	if templateID == "" {
+		templateID = "heartbeat-worker"
+	}
+	if !runner.IsAllowedTemplate(templateID) {
+		writeError(w, http.StatusBadRequest, "Template not in allowlist")
+		return
+	}
+
+	advisor := runner.ComputeSecurityAdvisor(s.cfg.AppEnv, s.runner.Mode())
+	depID := "pod-" + randomHex(6)
+	dep, bal, err := s.store.CreateDeploymentAtomically(r.Context(), store.Deployment{
+		ID:            depID,
+		UserID:        u.ID,
+		Name:          name,
+		Template:      templateID,
+		Runtime:       s.runner.Mode(),
+		Status:        "starting",
+		SecurityScore: advisor.Score,
+		CostCredits:   s.cfg.PodDeployCost,
+	}, newID("ldg"), maxActivePodsPerUser)
+	if errors.Is(err, store.ErrDeploymentLimit) {
+		writeError(w, http.StatusConflict, "Demo limit: max 3 active pods per account")
+		return
+	}
+	if errors.Is(err, store.ErrInsufficientCredits) {
+		writeError(w, http.StatusPaymentRequired, "Insufficient demo credits to deploy pod")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to reserve pod deployment")
+		return
+	}
+
+	startCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	containerName, hardening, err := s.runner.Start(startCtx, u.ID, depID, templateID)
+	if err != nil {
+		log.Printf("runner start failed (%s): %v", depID, err)
+		_ = s.store.FailAndRefundDeployment(context.Background(), u.ID, depID, newID("ldg"), s.cfg.PodDeployCost, err.Error())
+		writeError(w, http.StatusServiceUnavailable, "Container runtime failed; credits refunded")
+		return
+	}
+
+	status := "simulated"
+	if s.runner.Mode() == "local-docker" {
+		status = "running"
+	}
+	hardeningBytes, _ := json.Marshal(hardening)
+	dep, err = s.store.FinalizeDeploymentStart(context.Background(), u.ID, depID, containerName, status, advisor.Score, hardeningBytes)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to finalize pod state")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"deployment": dep,
+		"balance":    bal,
+	})
+}
+
+func (s *Server) handleGetPod(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	dep, err := s.store.GetDeployment(r.Context(), u.ID, r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "Pod not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to load pod")
+		return
+	}
+	if dep.Runtime == "local-docker" && dep.Status == "running" && s.runner.Mode() == "local-docker" {
+		running, _ := s.runner.Inspect(r.Context(), dep.ContainerName)
+		if !running {
+			if updated, uErr := s.store.UpdateDeploymentStatus(r.Context(), u.ID, dep.ID, "stopped", true); uErr == nil {
+				dep = updated
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, dep)
+}
+
+func (s *Server) handlePodLogs(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	dep, err := s.store.GetDeployment(r.Context(), u.ID, r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "Pod not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to load pod")
+		return
+	}
+	var logsText string
+	if dep.Runtime == "local-docker" && s.runner.Mode() == "local-docker" {
+		logsText, err = s.runner.Logs(r.Context(), dep.ContainerName)
+		if err != nil {
+			logsText = fmt.Sprintf("Container %s is no longer running (%v)", dep.ContainerName, err)
+		}
+	} else {
+		logsText, _ = runner.NewSimulated().Logs(r.Context(), dep.ContainerName)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": dep.ID, "status": dep.Status, "logs": logsText})
+}
+
+func (s *Server) handleStopPod(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	dep, err := s.store.GetDeployment(r.Context(), u.ID, r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "Pod not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to load pod")
+		return
+	}
+	if dep.Runtime == "local-docker" && s.runner.Mode() == "local-docker" && dep.ContainerName != "" {
+		if err := s.runner.Stop(r.Context(), dep.ContainerName); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "Failed to stop local container")
+			return
+		}
+	}
+	dep, err = s.store.UpdateDeploymentStatus(r.Context(), u.ID, dep.ID, "stopped", true)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to update pod status")
+		return
+	}
+	writeJSON(w, http.StatusOK, dep)
+}
+
+func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKeyID string, req ai.ChatRequest) (ai.ChatResponse, int64, int64, int, string) {
+	if len(req.Messages) == 0 {
+		return ai.ChatResponse{}, 0, 0, http.StatusBadRequest, "messages must contain at least one item"
+	}
+	totalBytes := 0
+	for _, m := range req.Messages {
+		trimmed := strings.TrimSpace(m.Content)
+		if trimmed == "" {
+			return ai.ChatResponse{}, 0, 0, http.StatusBadRequest, "message content must not be empty"
+		}
+		totalBytes += len(trimmed)
+	}
+	if totalBytes > 4000 {
+		return ai.ChatResponse{}, 0, 0, http.StatusBadRequest, "prompt exceeds 4000 bytes limit"
+	}
+	if strings.TrimSpace(req.Model) == "" {
+		req.Model = s.cfg.AIUpstreamModel
+	}
+
+	reserved := s.cfg.AIRequestCost
+	usageID := newID("aiu")
+	if _, err := s.store.ReserveAIUsage(ctx, usageID, newID("ldg"), user.ID, apiKeyID, req.Model, s.aiUpstream.Name(), reserved); err != nil {
+		if errors.Is(err, store.ErrInsufficientCredits) {
+			return ai.ChatResponse{}, 0, 0, http.StatusPaymentRequired, "Insufficient demo credits"
+		}
+		if errors.Is(err, store.ErrBudgetExceeded) {
+			return ai.ChatResponse{}, 0, 0, http.StatusPaymentRequired, "API key budget limit exceeded"
+		}
+		return ai.ChatResponse{}, 0, 0, http.StatusInternalServerError, "Failed to reserve credits"
+	}
+
+	resp, err := s.aiUpstream.ChatCompletion(ctx, req)
+	if err != nil {
+		refCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		refundBal, _ := s.store.RefundAIUsage(refCtx, usageID, newID("ldg"), user.ID, apiKeyID, reserved, err.Error())
+		return ai.ChatResponse{}, 0, refundBal, http.StatusBadGateway, "AI upstream error; reserved credits refunded"
+	}
+
+	settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	finalBal, err := s.store.SettleAIUsage(settleCtx, usageID, newID("ldg"), user.ID, apiKeyID, reserved, reserved, resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
+	if err != nil {
+		return ai.ChatResponse{}, 0, 0, http.StatusInternalServerError, "Failed to settle AI usage"
+	}
+	return resp, reserved, finalBal, http.StatusOK, ""
+}
+
+func (s *Server) handlePlaygroundAI(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireSessionUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Prompt        string `json:"prompt"`
+		Model         string `json:"model"`
+		SimulateError bool   `json:"simulateError"`
+	}
+	if !decodeJSON(w, r, &in, 16*1024) {
+		return
+	}
+	content := strings.TrimSpace(in.Prompt)
+	if in.SimulateError && s.cfg.AllowSandboxSimulator {
+		content = "[SIMULATE_UPSTREAM_ERROR] " + content
+	}
+	resp, charged, bal, code, errMsg := s.executeAICompletion(r.Context(), u, "", ai.ChatRequest{
+		Model:    in.Model,
+		Messages: []ai.ChatMessage{{Role: "user", Content: content}},
+	})
+	if code != http.StatusOK {
+		writeJSON(w, code, map[string]any{"error": errMsg, "balance": bal, "refunded": code == http.StatusBadGateway})
+		return
+	}
+	replyText := ""
+	if len(resp.Choices) > 0 {
+		replyText = resp.Choices[0].Message.Content
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"reply":    replyText,
+		"model":    resp.Model,
+		"upstream": s.aiUpstream.Name(),
+		"usage":    resp.Usage,
+		"charged":  charged,
+		"balance":  bal,
+	})
+}
+
+func (s *Server) handleOpenAICompletions(w http.ResponseWriter, r *http.Request) {
+	u, keyRow, ok := s.requireAPIKeyUser(w, r)
+	if !ok {
+		return
+	}
+	var req ai.ChatRequest
+	if !decodeJSON(w, r, &req, 32*1024) {
+		return
+	}
+	resp, charged, bal, code, errMsg := s.executeAICompletion(r.Context(), u, keyRow.ID, req)
+	if code != http.StatusOK {
+		w.Header().Set("X-Launchpad-Balance", strconv.FormatInt(bal, 10))
+		writeJSON(w, code, map[string]any{
+			"error": map[string]any{
+				"message": errMsg,
+				"type":    "launchpad_gateway_error",
+				"code":    code,
+			},
+			"balance": bal,
+		})
+		return
+	}
+	w.Header().Set("X-Launchpad-Balance", strconv.FormatInt(bal, 10))
+	w.Header().Set("X-Launchpad-Credits-Charged", strconv.FormatInt(charged, 10))
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleOpenAIModels(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.requireAPIKeyUser(w, r); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"object": "list",
+		"data": []map[string]any{
+			{"id": s.cfg.AIUpstreamModel, "object": "model", "owned_by": "rahardjo-launchpad", "credits_per_request": s.cfg.AIRequestCost},
+		},
+	})
+}
+
+func (s *Server) handleOpenAIBalance(w http.ResponseWriter, r *http.Request) {
+	u, k, ok := s.requireAPIKeyUser(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"username":    u.Username,
+		"balance":     u.Balance,
+		"keyPrefix":   k.KeyPrefix,
+		"keySpent":    k.Spent,
+		"budgetLimit": k.BudgetLimit,
+	})
+}
+
+func pickStr(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func pickInt64(m map[string]any, keys ...string) int64 {
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case float64:
+			return int64(v)
+		case int64:
+			return v
+		case string:
+			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+				return n
+			}
+		}
+	}
+	return 0
+}
