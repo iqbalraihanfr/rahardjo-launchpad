@@ -1,0 +1,50 @@
+# Option B production-safe Coolify stack for https://launchpad.rahardjo.dev
+# Strictly stateless web app + isolated PostgreSQL. NEVER mount /var/run/docker.sock.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-launchpad}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify env}
+      POSTGRES_DB: ${POSTGRES_DB:-launchpad}
+    volumes:
+      - launchpad_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-launchpad} -d ${POSTGRES_DB:-launchpad}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  launchpad:
+    # Build directly from the lightweight Go 1.26 multi-stage Dockerfile (~11MB binary, low VPS build footprint).
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: 0.5
+    expose:
+      - "8080"
+    environment:
+      PORT: "8080"
+      APP_ENV: "production"
+      LAUNCHPAD_LOCAL_DOCKER: "0"
+      APP_ORIGIN: "${APP_ORIGIN:-https://launchpad.rahardjo.dev}"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-launchpad}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-launchpad}?sslmode=disable"
+      WEBHOOK_SECRET: "${WEBHOOK_SECRET:?Set strong WEBHOOK_SECRET in Coolify env}"
+      ALLOW_SANDBOX_SIMULATOR: "${ALLOW_SANDBOX_SIMULATOR:-1}"
+      SUMOPOD_PAY_BASE_URL: "${SUMOPOD_PAY_BASE_URL:-https://api-pay-sandbox.sumopod.com/api/v1}"
+      SUMOPOD_PAY_API_KEY: "${SUMOPOD_PAY_API_KEY:-}"
+      SUMOPOD_PAY_WEBHOOK_SECRET: "${SUMOPOD_PAY_WEBHOOK_SECRET:-}"
+      AI_UPSTREAM_URL: "${AI_UPSTREAM_URL:-}"
+      AI_UPSTREAM_KEY: "${AI_UPSTREAM_KEY:-}"
+      AI_UPSTREAM_MODEL: "${AI_UPSTREAM_MODEL:-gpt-4o-mini}"
+      POD_DEPLOY_COST: "${POD_DEPLOY_COST:-10}"
+      AI_REQUEST_COST: "${AI_REQUEST_COST:-8}"
+
+volumes:
+  launchpad_pgdata:
