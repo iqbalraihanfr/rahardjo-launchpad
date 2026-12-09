@@ -2,6 +2,8 @@
 
 Mini cloud platform & OpenAI-compatible AI gateway built in **Go + PostgreSQL**, designed as a focused vertical slice for SumoPod engineering selection and production-safe portfolio demonstration.
 
+- **Live demo (Option B stateless web + isolated Postgres):** `https://launchpad.rahardjo.dev`
+
 Core end-to-end flow:
 **Register / Login + API Key → Signed Idempotent Top-up Webhook → Hardened Pods Deploy (+ Security Advisor) → Atomic Credit-Metered AI Gateway (`/v1/chat/completions`)**
 
