@@ -1031,6 +1031,28 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 		t.Fatalf("expected balance to stay 50 after second login, got %d", again.Balance)
 	}
 
+	// A pre-existing account without a starter_grant row (signed up before the feature)
+	// must not receive a retroactive grant on its next Google login.
+	if _, err := pool.Exec(context.Background(), `DELETE FROM ledger_entries WHERE user_id = $1 AND kind = 'starter_grant'`, firstUserID); err != nil {
+		t.Fatalf("simulate legacy account ledger: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE users SET balance = balance - 50 WHERE id = $1`, firstUserID); err != nil {
+		t.Fatalf("simulate legacy account balance: %v", err)
+	}
+	start3 := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/start", "", nil, nil)
+	var pkce3 []*http.Cookie
+	for _, c := range start3.Result().Cookies() {
+		if c.Name == "lp_pkce" {
+			pkce3 = append(pkce3, c)
+		}
+	}
+	if cb3 := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/callback?code=google-code-ok", "", pkce3, nil); cb3.Code != http.StatusSeeOther || cb3.Header().Get("Location") != "/#/overview" {
+		t.Fatalf("expected legacy-account OAuth login to succeed, got %d loc=%q", cb3.Code, cb3.Header().Get("Location"))
+	}
+	if legacy, _ := st.GetUserByID(context.Background(), firstUserID); legacy.Balance != 0 {
+		t.Fatalf("expected no retroactive starter grant for an existing account, got balance %d", legacy.Balance)
+	}
+
 	// When Google provider is disabled in Supabase /auth/v1/settings (after cache expiry),
 	// /healthz exposes googleAuth=false and /api/auth/google/start redirects cleanly to authError.
 	past := time.Now().Add(65 * time.Second)
@@ -1611,7 +1633,7 @@ func TestAIModelAllowlistAndParamClamping(t *testing.T) {
 
 	call(`{"model":"primary-model","max_tokens":999999,"max_completion_tokens":-5,"temperature":1.5,"reasoning_effort":"HIGH","messages":[{"role":"user","content":"x"}]}`, http.StatusOK)
 	got := up.last()
-	if got.MaxTokens != 1024 || got.MaxCompletionTokens != 0 || got.Temperature == nil || *got.Temperature != 1.5 || got.ReasoningEffort != "high" {
+	if got.MaxTokens != 4096 || got.MaxCompletionTokens != 0 || got.Temperature == nil || *got.Temperature != 1.5 || got.ReasoningEffort != "high" {
 		t.Fatalf("unexpected clamped request: %+v", got)
 	}
 }
@@ -1762,20 +1784,48 @@ func TestRateLimiterIgnoresSpoofedXFFAndCapsBuckets(t *testing.T) {
 		t.Fatalf("expected distinct rightmost XFF client to be allowed, got %d", code)
 	}
 
-	lim := server.NewRateLimiter(5, time.Minute)
+	lim := server.NewRateLimiter(2, time.Minute)
 	now := time.Unix(1700000000, 0)
 	for i := 0; i < 10000; i++ {
-		if !lim.Allow(fmt.Sprintf("key-%d", i), now) {
+		key := fmt.Sprintf("key-%d", i)
+		if !lim.Allow(key, now) {
 			t.Fatalf("key %d unexpectedly denied below cap", i)
 		}
-	}
-	// At the cap, new clients evict an arbitrary bucket instead of being locked out.
-	for i := 0; i < 50; i++ {
-		if !lim.Allow(fmt.Sprintf("overflow-key-%d", i), now) {
-			t.Fatalf("overflow key %d denied: a full bucket map must not lock out new clients", i)
+		if i != 9999 && !lim.Allow(key, now) {
+			t.Fatalf("key %d unexpectedly denied before reaching its limit", i)
 		}
 	}
-	if !lim.Allow("overflow-key", now.Add(2*time.Minute)) {
-		t.Fatalf("expected expired buckets pruned so new keys are admitted again")
+	if !lim.Allow("replacement", now) {
+		t.Fatal("expected room from the bucket below its limit")
+	}
+	for i := 0; i < 9999; i++ {
+		if lim.Allow(fmt.Sprintf("key-%d", i), now) {
+			t.Fatalf("key %d lost its exhausted bucket", i)
+		}
+	}
+	if !lim.Allow("replacement", now) {
+		t.Fatal("expected the replacement bucket to reach its limit")
+	}
+	if lim.Allow("new-client", now) {
+		t.Error("expected a full map of exhausted buckets to deny a new client")
+	}
+	for i := 0; i < 9999; i++ {
+		if lim.Allow(fmt.Sprintf("key-%d", i), now) {
+			t.Fatalf("key %d lost its exhausted bucket after admission was denied", i)
+		}
+	}
+	if lim.Allow("replacement", now) {
+		t.Error("replacement lost its exhausted bucket after admission was denied")
+	}
+	if !lim.Allow("new-client", now.Add(time.Minute)) {
+		t.Fatal("expected expired buckets to be pruned at the window boundary")
+	}
+
+	v6 := server.NewRateLimiter(1, time.Minute)
+	if !v6.Allow("2001:db8:1:2::1", now) || v6.Allow("2001:db8:1:2::2", now) {
+		t.Error("expected two IPv6 addresses in the same /64 to share a bucket")
+	}
+	if !v6.Allow("2001:db8:1:3::1", now) {
+		t.Error("expected a distinct IPv6 /64 to have a separate bucket")
 	}
 }

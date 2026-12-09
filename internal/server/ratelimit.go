@@ -3,6 +3,7 @@ package server
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -37,35 +38,40 @@ func (l *RateLimiter) Allow(key string, now time.Time) bool {
 	if l == nil || l.maxHits <= 0 {
 		return true
 	}
+	if ip, err := netip.ParseAddr(key); err == nil {
+		ip = ip.Unmap()
+		if ip.Is6() {
+			prefix, _ := ip.Prefix(64)
+			key = prefix.String()
+		} else {
+			key = ip.String()
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	b, ok := l.buckets[key]
 	l.ops++
-	if l.ops%256 == 0 {
+	if l.ops%256 == 0 || (!ok && len(l.buckets) >= maxRateBuckets) {
 		for k, b := range l.buckets {
-			if now.After(b.reset) {
+			if !now.Before(b.reset) {
 				delete(l.buckets, k)
 			}
 		}
 	}
 
-	b, ok := l.buckets[key]
 	if !ok && len(l.buckets) >= maxRateBuckets {
-		for k, eb := range l.buckets {
-			if now.After(eb.reset) {
+		for k, existing := range l.buckets {
+			if existing.count < l.maxHits {
 				delete(l.buckets, k)
-			}
-		}
-		// Still full: evict arbitrary buckets instead of rejecting, so a flood of distinct
-		// clients cannot lock every new visitor out while memory stays bounded.
-		for k := range l.buckets {
-			if len(l.buckets) < maxRateBuckets {
 				break
 			}
-			delete(l.buckets, k)
+		}
+		if len(l.buckets) >= maxRateBuckets {
+			return false
 		}
 	}
-	if !ok || now.After(b.reset) {
+	if !ok || !now.Before(b.reset) {
 		l.buckets[key] = rateBucket{count: 1, reset: now.Add(l.window)}
 		return true
 	}
@@ -86,21 +92,11 @@ func (l *RateLimiter) Allow(key string, now time.Time) bool {
 func clientIP(r *http.Request) string {
 	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
 		parts := strings.Split(strings.Join(xff, ","), ",")
-		var fallback net.IP
 		for i := len(parts) - 1; i >= 0; i-- {
 			ip := net.ParseIP(strings.TrimSpace(parts[i]))
-			if ip == nil {
-				continue
-			}
-			if fallback == nil {
-				fallback = ip
-			}
-			if !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
+			if ip.IsGlobalUnicast() && !ip.IsPrivate() {
 				return ip.String()
 			}
-		}
-		if fallback != nil {
-			return fallback.String()
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

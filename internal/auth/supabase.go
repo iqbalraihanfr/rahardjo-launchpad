@@ -67,15 +67,22 @@ type supabaseClaims struct {
 }
 
 type appMetadata struct {
-	Provider string `json:"provider"`
+	Provider  string   `json:"provider"`
+	Providers []string `json:"providers"`
 }
 
-// checkGoogleProvider rejects identities explicitly issued by a non-Google provider (e.g. email, github).
-// An empty provider is tolerated because some Supabase tokens omit app_metadata.
-func checkGoogleProvider(provider string) error {
-	p := strings.ToLower(strings.TrimSpace(provider))
+// checkGoogleProvider rejects identities with no Google link (e.g. email-only or github-only users).
+// An empty provider is tolerated because some Supabase tokens omit app_metadata. Supabase keeps the
+// first sign-up provider in `provider` and lists linked identities in `providers`.
+func checkGoogleProvider(m appMetadata) error {
+	p := strings.ToLower(strings.TrimSpace(m.Provider))
 	if p == "" || p == "google" {
 		return nil
+	}
+	for _, linked := range m.Providers {
+		if strings.EqualFold(strings.TrimSpace(linked), "google") {
+			return nil
+		}
 	}
 	return fmt.Errorf("supabase identity provider %q is not google", p)
 }
@@ -264,7 +271,7 @@ func (c *SupabaseClient) verifyAccessToken(ctx context.Context, accessToken stri
 	if strings.TrimSpace(claims.Subject) == "" {
 		return Identity{}, errors.New("supabase jwt missing subject claim")
 	}
-	if err := checkGoogleProvider(claims.AppMetadata.Provider); err != nil {
+	if err := checkGoogleProvider(claims.AppMetadata); err != nil {
 		return Identity{}, err
 	}
 	return Identity{
@@ -401,7 +408,7 @@ func (c *SupabaseClient) fetchVerifiedUser(ctx context.Context, accessToken stri
 	if strings.TrimSpace(out.ID) == "" {
 		return Identity{}, errors.New("supabase userinfo missing id")
 	}
-	if err := checkGoogleProvider(out.AppMetadata.Provider); err != nil {
+	if err := checkGoogleProvider(out.AppMetadata); err != nil {
 		return Identity{}, err
 	}
 	return Identity{

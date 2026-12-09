@@ -58,6 +58,8 @@ DATABASE_URL='postgres://launchpad:launchpad@127.0.0.1:5433/launchpad?sslmode=di
 
 Open `http://127.0.0.1:8080` and create an account. These settings use simulated pods and the local AI mock. Docker Compose also starts a local Go app and database with `docker compose up --build`.
 
+In the public demo, `ALLOW_SANDBOX_SIMULATOR=1` enables **Uji auto-refund** and confirmation of legacy local-sandbox orders. New top-ups use SumoPod Managed Payment Sandbox. If SumoPod cannot create an order, Launchpad returns HTTP 502 without creating a local order.
+
 For hardened pods, pull the pinned image into an isolated Docker daemon using the [runner setup](docs/DEPLOY_COOLIFY.md#isolated-remote-runner). Then choose one mode.
 
 - **Local Docker** · Run the app against that daemon with `LAUNCHPAD_LOCAL_DOCKER=1`.
@@ -87,7 +89,7 @@ These controls describe the configuration after the hardening rollout.
 - **Webhook replay and provider confusion.** Signature and timestamp checks precede processing. The transaction selects the order with an `AND p.provider` binding and a row lock. `UNIQUE(provider, provider_event_id)` and the atomic ledger write prevent duplicate credit.
 - **Overspend and upstream failures.** A conditional Postgres update reserves credits before the AI call. The gateway restricts requests to the configured model allowlist, settles against token usage, and refunds reserves on upstream errors. Ledger metadata is sanitized before storage.
 - **Cross-tenant access.** Pod, API key, and sandbox payment operations are scoped to the authenticated account.
-- **Browser and proxy boundaries.** The app checks the configured host and mutation origins, uses secure session cookies over HTTPS, and enforces `script-src 'self'; style-src 'self'`. Per-IP rate limiting uses `clientIP()` to resolve the caller address behind the reverse proxy. The production ingress must normalize forwarded client-IP headers before they reach the app.
+- **Browser and proxy boundaries.** The app checks the configured host and mutation origins, uses secure session cookies over HTTPS, and enforces `script-src 'self'; style-src 'self'`. Rate limiting uses the caller address from Traefik and shares a bucket across each IPv6 `/64`. The production ingress must normalize forwarded client-IP headers before they reach the app.
 - **Runner authentication and isolation.** `LPR1` authenticates requests with HMAC-SHA256, a timestamp, and a single-use nonce. The runner uses allowlisted templates from a pinned BusyBox image with `--pull=never`, `--network=none`, `--read-only`, `--user 65534:65534`, `--cap-drop=ALL`, `no-new-privileges`, and PID, memory, and CPU caps.
 
 ## Verification

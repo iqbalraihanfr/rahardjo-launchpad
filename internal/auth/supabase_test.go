@@ -55,6 +55,7 @@ func TestExchangePKCEVerifiesES256JWKSAndRejectsTamperedTokens(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	mode := "valid"
 	provider := "google"
+	var providers []string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -101,7 +102,7 @@ func TestExchangePKCEVerifiesES256JWKSAndRejectsTamperedTokens(t *testing.T) {
 			}
 			claims := supabaseClaims{
 				Email:       "iqbal@example.com",
-				AppMetadata: appMetadata{Provider: provider},
+				AppMetadata: appMetadata{Provider: provider, Providers: providers},
 				RegisteredClaims: jwt.RegisteredClaims{
 					Issuer:    iss,
 					Audience:  aud,
@@ -168,6 +169,15 @@ func TestExchangePKCEVerifiesES256JWKSAndRejectsTamperedTokens(t *testing.T) {
 	provider = ""
 	if _, err := client.ExchangePKCE(context.Background(), "code-123", "verifier-abc"); err != nil {
 		t.Fatalf("expected empty app_metadata.provider to be tolerated, got %v", err)
+	}
+	// Email-first account that later linked Google: provider stays "email", providers lists google.
+	provider, providers = "email", []string{"email", "google"}
+	if _, err := client.ExchangePKCE(context.Background(), "code-123", "verifier-abc"); err != nil {
+		t.Fatalf("expected linked google identity to be accepted, got %v", err)
+	}
+	providers = []string{"email", "github"}
+	if _, err := client.ExchangePKCE(context.Background(), "code-123", "verifier-abc"); err == nil {
+		t.Fatalf("expected account without a linked google identity to be rejected")
 	}
 }
 

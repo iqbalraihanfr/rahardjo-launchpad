@@ -80,7 +80,8 @@
     [/^Only local sandbox/i, 'Hanya order sandbox lokal yang dapat dikonfirmasi lewat simulator.'],
     [/^Invalid API key parameters/i, 'Parameter API key tidak valid.'],
     [/^(Invalid JSON|Trailing JSON|Invalid webhook)/i, 'Format permintaan tidak valid.'],
-    [/simulated upstream|^upstream \d+/i, 'Layanan AI upstream bermasalah; kredit dikembalikan otomatis.'],
+    [/refund pending/i, 'Layanan AI upstream bermasalah; pengembalian kredit sedang diproses.'],
+    [/^AI upstream error|simulated upstream|^upstream \d+/i, 'Layanan AI upstream bermasalah; kredit dikembalikan otomatis.'],
     [/^(Failed to fetch|NetworkError|Load failed)/i, 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.'],
   ];
 
@@ -116,6 +117,7 @@
     lastAIReplyText: '',
     starterCredits: 0,
   };
+  let sessionRequests = new AbortController();
 
   /* ---------------- Helpers ---------------- */
   function showNotice(msg, title = 'Terjadi kendala', tone = 'red') {
@@ -141,11 +143,13 @@
   }
 
   async function api(path, payload) {
+    const signal = sessionRequests.signal;
     const opts = payload === undefined
-      ? { method: 'GET', credentials: 'same-origin' }
+      ? { method: 'GET', credentials: 'same-origin', signal }
       : {
           method: 'POST',
           credentials: 'same-origin',
+          signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         };
@@ -153,6 +157,7 @@
     try {
       res = await fetch(path, opts);
     } catch (e) {
+      signal.throwIfAborted();
       const err = new Error(translateApiError(0, ''));
       err.status = 0;
       err.network = true;
@@ -160,6 +165,7 @@
       throw err;
     }
     const data = await res.json().catch(() => ({}));
+    signal.throwIfAborted();
     if (!res.ok) {
       const err = new Error(translateApiError(res.status, data.error));
       err.status = res.status;
@@ -398,6 +404,7 @@
       $('authPass').value = '';
       await loadDashboard().catch(() => {});
     } catch (err) {
+      if (err.name === 'AbortError') return;
       showAuthError(err.message);
     }
   });
@@ -457,16 +464,52 @@
     $('mobileAccountBtn').setAttribute('aria-expanded', 'false');
   });
 
-  async function performLogout() {
+  // Drop per-account state so a logout or expired session never shows the previous user's key, order or reply.
+  function resetSession() {
+    sessionRequests.abort();
+    sessionRequests = new AbortController();
     stopPolling();
-    try { await api('/api/logout', {}); } catch (_) {}
     state.dashboard = null;
     state.activeOrderId = '';
+    state.lastPaidOrderId = '';
+    state.flashLedgerRef = '';
     state.revealedKey = '';
+    state.drawerPodId = '';
+    state.confirmAction = null;
+    state.lastFocused = null;
     state.lastAIReplyText = '';
+    $('keyModalBackdrop').hidden = true;
+    $('modalKeyValue').textContent = '';
+    $('createKeyBackdrop').hidden = true;
+    $('confirmBackdrop').hidden = true;
+    $('logsDrawerBackdrop').hidden = true;
+    $('drawerLogsPre').textContent = '';
+    $('checkoutPanel').hidden = true;
+    $('checkoutTitle').textContent = '';
+    $('checkoutMeta').textContent = '';
+    $('checkoutPayLink').removeAttribute('href');
+    $('checkoutQRText').textContent = '';
+    $('checkoutQRVisual').replaceChildren();
+    $('checkoutFeedback').textContent = '';
+    $('aiPrompt').value = $('aiPrompt').defaultValue;
+    $('aiOutput').textContent = 'Belum ada request pada sesi ini.';
+    $('aiReceiptBar').hidden = true;
+    $('aiReceiptBar').replaceChildren();
+    $('btnCopyAIReply').hidden = true;
+    renderSnippet();
+  }
+
+  function showAuthView() {
+    resetSession();
     $('consoleView').hidden = true;
     $('authView').hidden = false;
     loadPublicHealth();
+  }
+
+  async function performLogout() {
+    stopPolling();
+    try { await api('/api/logout', {}); } catch (_) {}
+    showAuthView();
   }
   $('btnLogoutDesktop').addEventListener('click', performLogout);
   $('btnLogoutMobile').addEventListener('click', performLogout);
@@ -518,14 +561,17 @@
     $('createKeyErr').hidden = true;
     const name = $('newKeyName').value.trim() || 'cli-key';
     const budgetLimit = parseInt($('newKeyBudget').value, 10) || 0;
+    const signal = sessionRequests.signal;
     try {
       const res = await withBusy($('btnCreateKeySubmit'), 'Membuat…', () =>
         api('/api/keys', { name, budgetLimit })
       );
       closeCreateKeyModal();
       await loadDashboard();
+      signal.throwIfAborted();
       if (res.rawKey) openKeyRevealModal(res.rawKey, `API key "${res.apiKey.name}" siap`);
     } catch (err) {
+      if (err.name === 'AbortError') return;
       $('createKeyErr').textContent = err.message;
       $('createKeyErr').hidden = false;
     }
@@ -557,6 +603,7 @@
       await withBusy($('btnConfirmOk'), 'Memproses…', action);
       closeConfirm();
     } catch (err) {
+      if (err.name === 'AbortError') return;
       closeConfirm();
       showNotice(err.message, 'Gagal memproses tindakan');
     }
@@ -597,6 +644,7 @@
       const res = await api(`/api/projects/${encodeURIComponent(state.drawerPodId)}/logs`);
       $('drawerLogsPre').textContent = res.logs || '(belum ada output log)';
     } catch (err) {
+      if (err.name === 'AbortError') return;
       $('drawerLogsPre').textContent = `Gagal memuat log: ${err.message}`;
     }
   }
@@ -719,7 +767,7 @@
       nextDesc = 'Jalankan pod baru atau kirim request ke /v1/chat/completions.';
     }
 
-    const usedAI = (d.ledger || []).some((l) => l.kind === 'ai_settle');
+    const usedAI = (d.ledger || []).some((l) => l.kind === 'ai_settle' || l.kind === 'ai_reserve');
     const usedPod = (d.ledger || []).some((l) => l.kind === 'pod_deploy');
     $('quickGuide').hidden = (d.deployments || []).length > 0 || usedAI || usedPod;
 
@@ -947,6 +995,7 @@
       $('checkoutFeedback').hidden = true;
       await loadDashboard();
     } catch (err) {
+      if (err.name === 'AbortError') return;
       setFieldError('topupAmount', 'topupAmountErr', err.message);
     }
   });
@@ -973,6 +1022,7 @@
       if (res.applied) state.lastPaidOrderId = state.activeOrderId;
       await loadDashboard();
     } catch (err) {
+      if (err.name === 'AbortError') return;
       showNotice(err.message, 'Gagal mengirim webhook simulasi');
     }
   }
@@ -1150,6 +1200,7 @@
       await loadDashboard();
       showToast(`Pod ${res.deployment.name} berstatus ${POD_STATUS_LABEL[res.deployment.status] || res.deployment.status}.`);
     } catch (err) {
+      if (err.name === 'AbortError') return;
       setFieldError('podName', 'podNameErr', err.message);
       loadDashboard().catch(() => {});
     }
@@ -1248,6 +1299,18 @@
     bar.hidden = false;
   }
 
+  function aiFailureReceipt(err, label) {
+    const bal = err.payload && typeof err.payload.balance === 'number' ? err.payload.balance : null;
+    if (err.payload && err.payload.refunded) {
+      return [label, '0 kredit ditagih (auto-refund)'].concat(bal === null ? [] : [`saldo tetap ${formatCredits(bal)}`]);
+    }
+    if (err.status === 502) {
+      return [label, 'Pengembalian kredit sedang diproses'].concat(bal === null ? [] : [`saldo ${formatCredits(bal)}`]);
+    }
+    if (err.status === 402) return ['Permintaan dibatalkan', LOW_BALANCE_TEXT];
+    return ['Permintaan dibatalkan', '0 kredit ditagih'];
+  }
+
   $('aiPrompt').addEventListener('input', () => setFieldError('aiPrompt', 'aiPromptErr', ''));
   $('aiForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1277,17 +1340,11 @@
       ]);
       await loadDashboard();
     } catch (err) {
-      const bal = err.payload && typeof err.payload.balance === 'number' ? err.payload.balance : null;
+      if (err.name === 'AbortError') return;
       // Show the translated error once (output); the receipt bar carries different context.
       $('aiOutput').textContent = err.message;
       $('btnCopyAIReply').hidden = true;
-      if (err.payload && err.payload.refunded && bal !== null) {
-        setAIReceipt(['Permintaan gagal', '0 kredit ditagih', `saldo tetap ${formatCredits(bal)}`]);
-      } else if (err.status === 402) {
-        setAIReceipt(['Permintaan dibatalkan', LOW_BALANCE_TEXT]);
-      } else {
-        setAIReceipt(['Permintaan dibatalkan', '0 kredit ditagih']);
-      }
+      setAIReceipt(aiFailureReceipt(err, 'Permintaan gagal'));
       await loadDashboard().catch(() => {});
     }
   });
@@ -1299,12 +1356,10 @@
         api('/api/ai', { prompt, simulateError: true })
       );
     } catch (err) {
-      const bal = err.payload && typeof err.payload.balance === 'number'
-        ? err.payload.balance
-        : (state.dashboard ? state.dashboard.user.balance : 0);
+      if (err.name === 'AbortError') return;
       $('aiOutput').textContent = `Simulasi gagal upstream: ${err.message}`;
       $('btnCopyAIReply').hidden = true;
-      setAIReceipt(['Simulasi error upstream', '0 kredit ditagih (auto-refund)', `saldo tetap ${formatCredits(bal)}`]);
+      setAIReceipt(aiFailureReceipt(err, 'Simulasi error upstream'));
       await loadDashboard().catch(() => {});
     }
   });
@@ -1368,11 +1423,9 @@ print(res.choices[0].message.content)`;
     try {
       d = await api('/api/dashboard');
     } catch (err) {
+      if (err.name === 'AbortError') return;
       if (err.status === 401) {
-        stopPolling();
-        $('consoleView').hidden = true;
-        $('authView').hidden = false;
-        loadPublicHealth();
+        showAuthView();
         return;
       }
       if (state.dashboard) {

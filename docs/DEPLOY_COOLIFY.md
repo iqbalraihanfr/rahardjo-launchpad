@@ -4,7 +4,7 @@ The public deployment at `https://launchpad.rahardjo.dev` runs a stateless Go co
 
 ## 1. Cloudflare DNS
 
-In Cloudflare DNS, add an `A` record for `launchpad` pointing to your VPS public IP. Start with **DNS only** so Traefik and Let's Encrypt can issue the certificate with HTTP-01. If you enable the Cloudflare proxy afterward, use **Full (strict)** TLS.
+In Cloudflare DNS, add a **DNS only** `A` record for `launchpad` pointing to your VPS public IP. Traefik handles Let's Encrypt HTTP-01 and supplies the client IP used for rate limiting.
 
 ## 2. Coolify resource and environment
 
@@ -23,7 +23,7 @@ In Cloudflare DNS, add an `A` record for `launchpad` pointing to your VPS public
 | `APP_ORIGIN` | Public HTTPS origin. Defaults to `https://launchpad.rahardjo.dev`. |
 | `WEBHOOK_SECRET` | Required. Use a distinct random secret at least 32 characters long. |
 | `STARTER_CREDITS` | Set to `50` on the release that forwards this variable to the app to grant 50 demo credits once per new account. |
-| `ALLOW_SANDBOX_SIMULATOR` | Explicitly set `0` for the live SumoPod Sandbox integration. |
+| `ALLOW_SANDBOX_SIMULATOR` | Set to `1` to enable **Uji auto-refund** (a simulated AI upstream failure) and confirmation of legacy local-sandbox orders. New top-ups use the configured SumoPod Sandbox. If SumoPod cannot create an order, Launchpad returns HTTP 502 without creating a local order. |
 | `SUMOPOD_PAY_BASE_URL` | Defaults to `https://api-pay-sandbox.sumopod.com/api/v1`. |
 | `SUMOPOD_PAY_API_KEY` | SumoPod Managed Payment Sandbox `X-Api-Key`. |
 | `SUMOPOD_PAY_WEBHOOK_SECRET` | Svix signing secret from the Sandbox webhook endpoint. |

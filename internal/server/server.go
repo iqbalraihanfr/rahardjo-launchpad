@@ -57,7 +57,7 @@ const (
 )
 
 const (
-	maxAITokens           = 1024
+	maxAITokens           = 4096
 	staleAIUsageThreshold = 10 * time.Minute
 )
 
@@ -471,7 +471,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, _, err := s.store.UpsertOAuthUser(
+	u, created, err := s.store.UpsertOAuthUser(
 		r.Context(),
 		ident.Provider,
 		ident.Subject,
@@ -486,8 +486,8 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		redirectErr(authErrAccountSaveFailed)
 		return
 	}
-	if s.cfg.StarterCredits > 0 {
-		// Idempotent per user, so retrying on every login heals a previously failed grant.
+	// New accounts only: existing users must not receive a retroactive grant on their next login.
+	if created && s.cfg.StarterCredits > 0 {
 		if _, _, err := s.store.GrantStarterCredits(r.Context(), newID("ldg"), u.ID, s.cfg.StarterCredits); err != nil {
 			log.Printf("oauth starter credit grant failed: %v", err)
 		}
@@ -1400,9 +1400,13 @@ func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKe
 		defer cancel()
 		refundBal, refundErr := s.store.RefundAIUsage(refCtx, usageID, newID("ldg"), user.ID, apiKeyID, reserved, aiFailureReason(err))
 		if refundErr != nil {
-			// The stale ai_usage sweeper retries this refund later.
+			// The stale ai_usage sweeper retries this refund later; report the real (still reserved) balance.
 			log.Printf("ai refund failed (%s): %v", usageID, refundErr)
-			return aiCompletionResult{requestedModel: requestedModel, code: http.StatusBadGateway, errMsg: "AI upstream error; refund pending"}
+			var heldBal int64
+			if cur, err := s.store.GetUserByID(refCtx, user.ID); err == nil {
+				heldBal = cur.Balance
+			}
+			return aiCompletionResult{balance: heldBal, requestedModel: requestedModel, code: http.StatusBadGateway, errMsg: "AI upstream error; refund pending"}
 		}
 		return aiCompletionResult{balance: refundBal, requestedModel: requestedModel, refunded: true, code: http.StatusBadGateway, errMsg: "AI upstream error; reserved credits refunded"}
 	}
