@@ -1,0 +1,11 @@
+# Rust build output
+target/
+# Compiled benchmark binaries
+mock-upstream-bin
+go-proxy-bin
+rust-proxy-bin
+loadgen-bin
+# Temporary run artifacts
+logs/
+*.log
+*.rss
