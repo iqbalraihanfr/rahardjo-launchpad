@@ -171,3 +171,65 @@ func TestExchangePKCEEmptyJWKSFallsBackToUserEndpoint(t *testing.T) {
 		t.Fatalf("unexpected fallback identity: %+v", id)
 	}
 }
+
+func TestGoogleEnabledCachingAndFailClosed(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	var hits int
+	status := http.StatusOK
+	googleOn := true
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/auth/v1/settings" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("apikey") != "sb_anon" {
+			http.Error(w, "missing apikey", http.StatusUnauthorized)
+			return
+		}
+		hits++
+		if status != http.StatusOK {
+			http.Error(w, "upstream error", status)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"external": map[string]any{"google": googleOn},
+		})
+	}))
+	defer srv.Close()
+
+	c := &SupabaseClient{
+		BaseURL: srv.URL,
+		AnonKey: "sb_anon",
+		Client:  srv.Client(),
+		Now:     func() time.Time { return now },
+	}
+
+	if !c.GoogleEnabled(context.Background()) {
+		t.Fatalf("expected GoogleEnabled=true initially")
+	}
+	if !c.GoogleEnabled(context.Background()) {
+		t.Fatalf("expected cached GoogleEnabled=true within TTL")
+	}
+	if hits != 1 {
+		t.Fatalf("expected 1 settings request within 60s TTL, got %d", hits)
+	}
+
+	// Advance clock past 60s TTL and simulate disabled Google provider -> false.
+	now = now.Add(61 * time.Second)
+	googleOn = false
+	if c.GoogleEnabled(context.Background()) {
+		t.Fatalf("expected GoogleEnabled=false after provider disabled")
+	}
+	if hits != 2 {
+		t.Fatalf("expected settings refresh after TTL, got hits=%d", hits)
+	}
+
+	// Simulate upstream HTTP 500 -> fail-closed false.
+	now = now.Add(61 * time.Second)
+	googleOn = true
+	status = http.StatusInternalServerError
+	if c.GoogleEnabled(context.Background()) {
+		t.Fatalf("expected fail-closed false on HTTP 500")
+	}
+}

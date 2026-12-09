@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -844,8 +845,14 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 	}
 	const kid = "srv-oauth-kid"
 	var sbURL string
+	var googleEnabled atomic.Bool
+	googleEnabled.Store(true)
 	sb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/auth/v1/settings":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"external": map[string]any{"google": googleEnabled.Load()},
+			})
 		case "/auth/v1/.well-known/jwks.json":
 			xBytes := priv.PublicKey.X.FillBytes(make([]byte, 32))
 			yBytes := priv.PublicKey.Y.FillBytes(make([]byte, 32))
@@ -973,5 +980,24 @@ func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
 	var usersCount int
 	if err := pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM users WHERE id = $1`, firstUserID).Scan(&usersCount); err != nil || usersCount != 1 {
 		t.Fatalf("expected existing user reuse, got count=%d err=%v", usersCount, err)
+	}
+
+	// When Google provider is disabled in Supabase /auth/v1/settings (after cache expiry),
+	// /healthz exposes googleAuth=false and /api/auth/google/start redirects cleanly to authError.
+	past := time.Now().Add(65 * time.Second)
+	oauthSrv.SetSupabaseAuthClient(&auth.SupabaseClient{
+		BaseURL: sb.URL,
+		AnonKey: "sb_publishable_test",
+		Client:  sb.Client(),
+		Now:     func() time.Time { return past },
+	})
+	googleEnabled.Store(false)
+	healthOff := decodeMap(t, doReq(oh, http.MethodGet, "http://127.0.0.1:8080/healthz", "", nil, nil), http.StatusOK)
+	if healthOff["googleAuth"] != false {
+		t.Fatalf("expected googleAuth=false when provider disabled in Supabase, got %+v", healthOff)
+	}
+	startOff := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/start", "", nil, nil)
+	if startOff.Code != http.StatusSeeOther || !strings.Contains(startOff.Header().Get("Location"), "authError=") {
+		t.Fatalf("expected 303 redirect with authError when Google disabled, got code=%d loc=%q", startOff.Code, startOff.Header().Get("Location"))
 	}
 }

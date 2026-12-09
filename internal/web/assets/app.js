@@ -182,28 +182,20 @@
   });
 
   async function loadPublicHealth() {
+    const googleBtn = $('btnGoogleAuth');
+    const divider = $('authOAuthDivider');
     try {
       const h = await api('/healthz');
-      const payText = h.sumoPodSandbox
-        ? 'Pembayaran: SumoPod Managed Payment Sandbox (QRIS + webhook Svix).'
-        : 'Pembayaran: simulator webhook HMAC bertanda tangan.';
-      const runtimeText = h.runtime === 'local-docker'
-        ? 'Pod: Docker lokal terisolasi (BusyBox non-root, tanpa akses jaringan).'
-        : 'Pod: mode simulasi aman (tanpa Docker socket di VPS produksi).';
-      const aiText = h.liveAIUpstream
-        ? `AI: ${h.aiModel || 'model live'}.`
-        : 'AI: mock upstream Rp0 untuk demo.';
-      $('footPay').textContent = payText;
-      $('footRuntime').textContent = `${runtimeText} ${aiText}`;
-      const googleBtn = $('btnGoogleAuth');
-      const divider = $('authOAuthDivider');
+      const showGoogle = Boolean(h && h.googleAuth);
       if (googleBtn && divider) {
-        googleBtn.hidden = !h.googleAuth;
-        divider.hidden = !h.googleAuth;
+        googleBtn.hidden = !showGoogle;
+        divider.hidden = !showGoogle;
       }
     } catch (_) {
-      $('footPay').textContent = 'Pembayaran: SumoPod Sandbox / simulator webhook.';
-      $('footRuntime').textContent = 'Pod & AI: kontrol ledger PostgreSQL.';
+      if (googleBtn && divider) {
+        googleBtn.hidden = true;
+        divider.hidden = true;
+      }
     }
   }
 
@@ -240,17 +232,11 @@
     const endpoint = state.authMode === 'register' ? '/api/register' : '/api/login';
     const busyText = state.authMode === 'register' ? 'Membuat akun…' : 'Memasuki konsol…';
     try {
-      const res = await withBusy($('authSubmitBtn'), busyText, () =>
+      await withBusy($('authSubmitBtn'), busyText, () =>
         api(endpoint, { username, password })
       );
       $('authPass').value = '';
-      if (res.apiKey) {
-        state.revealedKey = res.apiKey;
-        await loadDashboard();
-        openKeyRevealModal(res.apiKey, 'Simpan API key Anda');
-      } else {
-        await loadDashboard();
-      }
+      await loadDashboard();
     } catch (err) {
       $('authFormErr').textContent = err.message;
       $('authFormErr').hidden = false;
@@ -432,7 +418,6 @@
       h.networkMode ? `net ${h.networkMode}` : null,
       h.pidsLimit ? `pids ${h.pidsLimit}` : null,
       h.memoryLimit ? `mem ${h.memoryLimit}` : null,
-      h.dockerSocketMounted === false ? 'docker.sock: tidak terpasang' : null,
     ].filter(Boolean);
     facts.forEach((f) => {
       const chip = document.createElement('span');
@@ -524,19 +509,12 @@
 
   /* ---------------- Render Views ---------------- */
   function renderDashboard(d) {
-    const cfg = d.config;
     $('railBalance').textContent = formatCredits(d.user.balance);
     $('mobileBalance').textContent = formatCredits(d.user.balance);
     $('railUsername').textContent = `@${d.user.username}`;
     $('accountMenuMeta').textContent = `Masuk sebagai @${d.user.username}`;
     $('mobileAccountBtn').textContent = `@${d.user.username}`;
     $('mobileAccountMeta').textContent = `Masuk sebagai @${d.user.username}`;
-
-    const modelName = cfg.aiModel || 'gpt-4o-mini';
-    const upstreamDesc = cfg.liveAIUpstream ? `Live (${modelName})` : 'Mock Rp0';
-    const payDesc = cfg.sumoPodSandbox ? 'SumoPod Sandbox' : 'Simulator Webhook';
-    const podDesc = cfg.runnerMode === 'local-docker' ? 'Docker lokal' : 'Simulasi aman';
-    $('stripStatus').textContent = `${payDesc} · ${podDesc} · AI: ${upstreamDesc}`;
 
     renderOverview(d);
     renderBilling(d);
@@ -554,38 +532,32 @@
     $('overviewKeysCount').textContent = String(activeKeys);
     $('overviewPaymentsCount').textContent = String((d.payments || []).length);
 
-    $('factEnv').textContent = cfg.appEnv === 'production' ? 'Produksi (terisolasi tanpa Docker socket)' : cfg.appEnv;
-    $('factPay').textContent = cfg.sumoPodSandbox
-      ? 'SumoPod Managed Payment Sandbox (QRIS + webhook)'
-      : 'Simulator webhook HMAC bertanda tangan';
-    $('factRunner').textContent = cfg.runnerMode === 'local-docker'
-      ? 'Docker lokal terisolasi (BusyBox 1.37)'
-      : 'Simulasi aman (VPS produksi)';
-    const modelName = cfg.aiModel || 'gpt-4o-mini';
-    $('factAI').textContent = cfg.liveAIUpstream
-      ? `${modelName} (${cfg.aiUpstreamName || 'openai-compatible'})`
-      : `Mock Rp0 (${modelName})`;
+    const modelName = cfg.aiModel || 'gemini-4-hydrogen';
+    $('factAI').textContent = modelName;
+    $('factPay').textContent = 'QRIS';
+    $('factEndpoint').textContent = '/v1/chat/completions';
+    $('factStatus').textContent = 'Operasional';
 
     // State-driven Next Step
     let nextLabel = 'Top up saldo';
     let nextView = 'billing';
-    let nextTitle = 'Mulai dengan mengisi saldo demo';
-    let nextDesc = 'Buat order top-up untuk mencoba deploy pod dan request gateway AI.';
+    let nextTitle = 'Mulai dengan mengisi saldo';
+    let nextDesc = 'Buat order top-up untuk mulai menggunakan pod dan AI gateway.';
     if (d.user.balance >= cfg.podDeployCost && (d.deployments || []).length === 0) {
       nextLabel = 'Deploy pod pertama';
       nextView = 'pods';
       nextTitle = 'Saldo siap, coba deploy pod';
-      nextDesc = `Deploy template allowlist tetap (${cfg.podDeployCost} kredit) dan periksa fakta isolasinya.`;
+      nextDesc = `Deploy template pilihan (${cfg.podDeployCost} kredit) untuk menjalankan workload.`;
     } else if (d.user.balance >= cfg.aiRequestCost && !(d.ledger || []).some((l) => l.kind === 'ai_settle' || l.kind === 'ai_reserve')) {
       nextLabel = 'Buka AI playground';
       nextView = 'ai';
-      nextTitle = 'Uji OpenAI-compatible AI gateway';
-      nextDesc = `Kirim prompt ke ${modelName} (${cfg.aiRequestCost} kredit) dan lihat akunting ledger atomiknya.`;
+      nextTitle = 'Uji AI gateway';
+      nextDesc = `Kirim prompt ke ${modelName} dan lihat rincian pemakaian token.`;
     } else if (d.user.balance > 0) {
       nextLabel = 'Buka AI playground';
       nextView = 'ai';
-      nextTitle = 'Semua alur inti tersedia';
-      nextDesc = 'Coba request AI langsung lewat playground atau endpoint /v1/chat/completions.';
+      nextTitle = 'Semua layanan siap digunakan';
+      nextDesc = 'Jalankan pod baru atau kirim request ke /v1/chat/completions.';
     }
 
     $('overviewPrimaryBtn').textContent = nextLabel;
@@ -603,7 +575,7 @@
 
   function buildLedgerTable(rows) {
     if (!rows || rows.length === 0) {
-      return emptyStateEl('Belum ada mutasi ledger.', 'Buat order top-up untuk mencatat transaksi kredit pertama.');
+      return emptyStateEl('Belum ada transaksi.', 'Isi saldo untuk mulai menggunakan pod dan AI gateway.');
     }
     const wrap = document.createElement('div');
     wrap.className = 'table-wrap';
@@ -641,12 +613,8 @@
     const defAmt = cfg.defaultTopupAmount || 100;
     const isSumoPod = !!cfg.sumoPodSandbox;
 
-    $('billingSub').textContent = isSumoPod
-      ? `Terhubung ke SumoPod Managed Payment Sandbox (webhook: ${cfg.webhookUrl}).`
-      : 'Top-up saldo dengan verifikasi tanda tangan webhook HMAC dan unique constraint idempoten.';
-    $('topupRangeHelp').textContent = isSumoPod
-      ? `Minimal ${Number(minAmt).toLocaleString('id-ID')} IDR/kredit untuk checkout QRIS SumoPod Sandbox.`
-      : `Pilih nominal antara ${minAmt} sampai 100.000 kredit.`;
+    $('billingSub').textContent = 'Isi saldo kredit dengan konfirmasi pembayaran otomatis.';
+    $('topupRangeHelp').textContent = `Minimal ${Number(minAmt).toLocaleString('id-ID')} kredit per transaksi.`;
 
     const inp = $('topupAmount');
     inp.min = String(minAmt);
@@ -690,13 +658,13 @@
       $('checkoutTitle').textContent = isPaid
         ? `Order ${activeOrder.orderId} lunas`
         : `Checkout ${activeOrder.orderId}`;
-      $('checkoutMeta').textContent = `Provider: ${activeOrder.provider} · Nominal: ${formatCredits(activeOrder.amount)}`;
+      $('checkoutMeta').textContent = `Nominal: ${formatCredits(activeOrder.amount)}`;
 
       const statusWrap = $('checkoutStatusLabel');
       statusWrap.replaceWith(
         isPaid
           ? statusLabelEl('Pembayaran diterima', 'green', false)
-          : statusLabelEl('Menunggu webhook…', 'amber', true)
+          : statusLabelEl('Menunggu pembayaran…', 'amber', true)
       );
       // Keep stable ID for subsequent updates
       const newStatus = cp.querySelector('.status-label');
@@ -735,7 +703,7 @@
 
   function buildPaymentsTable(rows) {
     if (!rows || rows.length === 0) {
-      return emptyStateEl('Belum ada order pembayaran.', 'Buat order top-up di atas untuk menghasilkan link/kode sandbox.');
+      return emptyStateEl('Belum ada order pembayaran.', 'Buat order top-up di atas untuk mendapatkan tautan pembayaran.');
     }
     const wrap = document.createElement('div');
     wrap.className = 'table-wrap';
@@ -847,9 +815,7 @@
   function renderPodsView(d) {
     const cfg = d.config;
     $('btnDeployPod').textContent = `Deploy pod (${cfg.podDeployCost} kredit)`;
-    $('podsSub').textContent = cfg.runnerMode === 'local-docker'
-      ? 'Menjalankan container Docker terisolasi di host lokal (tanpa akses jaringan & read-only).'
-      : 'Berjalan di mode simulasi aman; VPS produksi tidak me-mount /var/run/docker.sock.';
+    $('podsSub').textContent = 'Kelola pod terisolasi dan pantau standar keamanannya.';
 
     const sel = $('podTemplate');
     if (sel.options.length === 0) {
@@ -864,10 +830,12 @@
     $('podsTableContainer').replaceChildren(buildPodsTable(d.deployments || []));
 
     const sec = d.securityAdvisor || {};
-    $('secSummary').textContent = `Environment ${sec.appEnv || '-'} · Runner ${sec.runnerMode || '-'} · Temuan terbuka: ${sec.openIssues ?? 0}`;
+    const checks = sec.checks || [];
+    const passedCount = checks.filter((c) => c.passed).length;
+    $('secSummary').textContent = `${passedCount} dari ${checks.length} pemeriksaan keamanan lulus · Temuan terbuka: ${sec.openIssues ?? 0}`;
     const secBox = $('secChecksContainer');
     secBox.replaceChildren();
-    for (const c of (sec.checks || [])) {
+    for (const c of checks) {
       const row = document.createElement('div');
       row.className = 'check-row';
       const left = document.createElement('div');
@@ -881,7 +849,7 @@
 
       const status = c.passed
         ? statusLabelEl('Lulus', 'green', false)
-        : statusLabelEl('Perhatian', 'red', false);
+        : statusLabelEl('Perlu tindakan', 'red', false);
       row.append(left, status);
       secBox.appendChild(row);
     }
@@ -889,7 +857,7 @@
 
   function buildPodsTable(rows) {
     if (!rows || rows.length === 0) {
-      return emptyStateEl('Belum ada pod yang dideploy.', 'Pilih template di atas untuk menguji isolasi dan log runtime.');
+      return emptyStateEl('Belum ada pod aktif.', 'Pilih template di atas untuk mendeploy pod pertama Anda.');
     }
     const wrap = document.createElement('div');
     wrap.className = 'table-wrap';
@@ -909,9 +877,9 @@
       const td3 = document.createElement('td');
       td3.appendChild(
         dep.status === 'running'
-          ? statusLabelEl('Berjalan (Docker)', 'green', true)
+          ? statusLabelEl('Berjalan', 'green', true)
           : dep.status === 'simulated'
-            ? statusLabelEl('Simulasi aman', 'blue', false)
+            ? statusLabelEl('Sandbox', 'blue', false)
             : statusLabelEl(dep.status, 'neutral', false)
       );
       const td4 = document.createElement('td');
@@ -981,9 +949,7 @@
     const cfg = d.config;
     const modelName = cfg.aiModel || 'gpt-4o-mini';
     $('aiActiveBadge').textContent = `Model: ${modelName}`;
-    $('aiModelSubtitle').textContent = cfg.liveAIUpstream
-      ? `Reserve maks ${cfg.aiRequestCost} kredit · tagih sesuai token via ${cfg.aiUpstreamName || 'openai-compatible'}, sisa otomatis refund ke ledger.`
-      : `Reserve maks ${cfg.aiRequestCost} kredit · tagih sesuai token (mock Rp0 lokal), sisa otomatis refund ke ledger.`;
+    $('aiModelSubtitle').textContent = `Biaya menyesuaikan pemakaian token (batas reservasi ${cfg.aiRequestCost} kredit/request).`;
     $('btnSendAI').textContent = `Kirim prompt (maks ${cfg.aiRequestCost} kredit)`;
     $('btnTestRefund').hidden = !cfg.allowSandboxSimulator;
 
@@ -1088,14 +1054,10 @@
       const modelLabel = res.failover && res.requestedModel
         ? `model ${res.model} (failover dari ${res.requestedModel})`
         : `model ${res.model}`;
-      const billingLabel = typeof res.reserved === 'number'
-        ? `reserve ${res.reserved} -> tagih ${res.charged} kredit${res.refundedCredits > 0 ? ` (refund +${res.refundedCredits})` : ''}`
-        : `-${res.charged} kredit`;
       setAIReceipt([
         modelLabel,
-        `upstream ${res.upstream}`,
         `${u.prompt_tokens || 0}/${u.completion_tokens || 0} token`,
-        billingLabel,
+        `-${res.charged} kredit`,
         `saldo ${formatCredits(res.balance)}`,
       ]);
       await loadDashboard();
@@ -1104,7 +1066,7 @@
       $('aiOutput').textContent = err.message;
       $('btnCopyAIReply').hidden = true;
       if (err.payload && err.payload.refunded && bal !== null) {
-        setAIReceipt(['Upstream gagal', '0 kredit ditagih', `saldo tetap ${formatCredits(bal)}`]);
+        setAIReceipt(['Permintaan gagal', '0 kredit ditagih', `saldo tetap ${formatCredits(bal)}`]);
       } else {
         setAIReceipt([err.message]);
       }

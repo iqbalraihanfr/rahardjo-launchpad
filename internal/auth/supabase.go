@@ -49,6 +49,10 @@ type SupabaseClient struct {
 	cachedKF    keyfunc.Keyfunc
 	cachedEmpty bool
 	cachedAt    time.Time
+
+	gMu        sync.Mutex
+	gEnabled   bool
+	gCheckedAt time.Time
 }
 
 type supabaseClaims struct {
@@ -98,6 +102,51 @@ func (c *SupabaseClient) now() time.Time {
 		return c.Now()
 	}
 	return time.Now()
+}
+
+// GoogleEnabled probes Supabase GoTrue /auth/v1/settings (cached for 60s, fail-closed false)
+// to verify whether the Google OAuth provider is currently enabled before advertising it in UI/start.
+func (c *SupabaseClient) GoogleEnabled(ctx context.Context) bool {
+	if strings.TrimSpace(c.BaseURL) == "" || strings.TrimSpace(c.AnonKey) == "" {
+		return false
+	}
+
+	c.gMu.Lock()
+	if !c.gCheckedAt.IsZero() && c.now().Before(c.gCheckedAt.Add(60*time.Second)) {
+		enabled := c.gEnabled
+		c.gMu.Unlock()
+		return enabled
+	}
+	c.gMu.Unlock()
+
+	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+
+	enabled := false
+	endpoint := strings.TrimRight(c.BaseURL, "/") + "/auth/v1/settings"
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, endpoint, nil)
+	if err == nil {
+		req.Header.Set("apikey", c.AnonKey)
+		if resp, doErr := c.httpClient().Do(req); doErr == nil {
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				var out struct {
+					External struct {
+						Google bool `json:"google"`
+					} `json:"external"`
+				}
+				if err := json.NewDecoder(io.LimitReader(resp.Body, 128*1024)).Decode(&out); err == nil {
+					enabled = out.External.Google
+				}
+			}
+		}
+	}
+
+	c.gMu.Lock()
+	c.gEnabled = enabled
+	c.gCheckedAt = c.now()
+	c.gMu.Unlock()
+	return enabled
 }
 
 // ExchangePKCE exchanges an authorization code + PKCE verifier with Supabase GoTrue and verifies the token.

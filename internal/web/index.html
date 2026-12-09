@@ -28,7 +28,7 @@
   <main class="auth-card surface-raised" aria-labelledby="authHeading">
     <div class="auth-card-head">
       <h1 id="authHeading">Masuk ke Launchpad</h1>
-      <p class="auth-sub">Sandbox mini cloud, top-up kredit idempoten, dan gateway AI dengan akunting PostgreSQL.</p>
+      <p class="auth-sub">Deploy pod, isi saldo, dan akses AI gateway dalam satu konsol.</p>
     </div>
 
     <button type="button" class="btn oauth-btn" id="btnGoogleAuth" hidden>
@@ -48,7 +48,7 @@
     <form id="authForm" novalidate>
       <div class="field">
         <label for="authUser">Username</label>
-        <input id="authUser" name="username" type="text" maxlength="24" autocomplete="username" placeholder="Contoh: akun-demo" required>
+        <input id="authUser" name="username" type="text" maxlength="24" autocomplete="username" placeholder="Contoh: nama-anda" required>
         <p class="field-help" id="authUserHelp">3 sampai 24 huruf kecil, angka, atau tanda hubung.</p>
         <p class="field-error" id="authUserErr" role="alert" hidden></p>
       </div>
@@ -65,8 +65,7 @@
   </main>
 
   <footer class="auth-footnote" id="authFootnote">
-    <span id="footPay">Pembayaran: memuat status…</span>
-    <span id="footRuntime">Pod &amp; AI: memuat status…</span>
+    <span>© Rahardjo Launchpad</span>
   </footer>
 </div>
 
@@ -152,7 +151,6 @@
         <span id="stripPageTitle">Ringkasan</span>
       </div>
       <div class="strip-right">
-        <div class="strip-status" id="stripStatus">Memuat konfigurasi…</div>
         <button type="button" class="theme-toggle" data-theme-toggle aria-label="Beralih ke mode gelap" aria-pressed="false" title="Beralih ke mode gelap">
           <svg class="theme-icon theme-icon-sun" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M184,128a56,56,0,1,1-56-56A56,56,0,0,1,184,128Z" opacity="0.2"/><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg>
           <svg class="theme-icon theme-icon-moon" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M227.89,147.89A96,96,0,1,1,108.11,28.11,96.09,96.09,0,0,0,227.89,147.89Z" opacity="0.2"/><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg>
@@ -175,7 +173,7 @@
         <div class="view-head">
           <div>
             <h1>Ringkasan</h1>
-            <p class="view-desc">Kondisi saldo, lingkungan runtime, dan aktivitas ledger terbaru.</p>
+            <p class="view-desc">Kondisi saldo, pod aktif, dan aktivitas terbaru.</p>
           </div>
           <div class="view-actions">
             <button type="button" class="btn btn-primary" id="overviewPrimaryBtn">Top up saldo</button>
@@ -193,7 +191,7 @@
         <div class="grid-2">
           <article class="card surface-raised">
             <p class="figure" id="overviewBalance">0 kredit</p>
-            <p class="figure-label">Saldo ledger PostgreSQL saat ini</p>
+            <p class="figure-label">Saldo tersedia saat ini</p>
             <dl class="fact-list fact-list-spaced">
               <div class="fact-row"><dt>Pod aktif</dt><dd id="overviewPodsCount">0</dd></div>
               <div class="fact-row"><dt>API key aktif</dt><dd id="overviewKeysCount">0</dd></div>
@@ -202,20 +200,20 @@
           </article>
 
           <article class="card surface-raised">
-            <h2 class="card-title">Batas lingkungan aktif</h2>
-            <p class="card-sub">Transparansi layanan nyata versus mode simulasi aman.</p>
+            <h2 class="card-title">Status layanan</h2>
+            <p class="card-sub">Ringkasan layanan aktif pada workspace Anda.</p>
             <dl class="fact-list">
-              <div class="fact-row"><dt>Environment</dt><dd id="factEnv">-</dd></div>
+              <div class="fact-row"><dt>Gateway AI</dt><dd id="factAI">-</dd></div>
               <div class="fact-row"><dt>Pembayaran</dt><dd id="factPay">-</dd></div>
-              <div class="fact-row"><dt>Runner pod</dt><dd id="factRunner">-</dd></div>
-              <div class="fact-row"><dt>AI upstream &amp; model</dt><dd id="factAI">-</dd></div>
+              <div class="fact-row"><dt>Endpoint API</dt><dd id="factEndpoint">-</dd></div>
+              <div class="fact-row"><dt>Status</dt><dd id="factStatus">-</dd></div>
             </dl>
           </article>
         </div>
 
         <div class="section-block">
           <div class="section-head">
-            <h2>Mutasi ledger terbaru</h2>
+            <h2>Riwayat transaksi terbaru</h2>
             <button type="button" class="btn btn-secondary" id="btnViewAllLedger">Lihat semua</button>
           </div>
           <div id="overviewLedgerContainer"></div>
@@ -227,7 +225,7 @@
         <div class="view-head">
           <div>
             <h1>Saldo &amp; Pembayaran</h1>
-            <p class="view-desc" id="billingSub">Top-up saldo dengan verifikasi tanda tangan webhook dan unique constraint idempoten.</p>
+            <p class="view-desc" id="billingSub">Isi saldo kredit melalui QRIS dan pantau riwayat transaksi.</p>
           </div>
         </div>
 
@@ -267,7 +265,7 @@
 
             <div id="checkoutQRBox" class="qr-code-box" hidden>
               <div class="code-head">
-                <span class="meta">Kode QRIS Sandbox (payment_code)</span>
+                <span class="meta">Kode QRIS</span>
                 <button type="button" class="pill-btn" id="btnCopyQR">Salin kode QRIS</button>
               </div>
               <div id="checkoutQRVisual" class="qr-box" hidden></div>
@@ -291,7 +289,7 @@
 
         <div class="section-block">
           <div class="section-head">
-            <h2>Ledger append-only</h2>
+            <h2>Riwayat transaksi</h2>
           </div>
           <div id="fullLedgerContainer"></div>
         </div>
@@ -302,17 +300,17 @@
         <div class="view-head">
           <div>
             <h1>Pod &amp; Keamanan</h1>
-            <p class="view-desc" id="podsSub">Deploy template allowlist tetap dan periksa isolasi kontrol yang tercatat.</p>
+            <p class="view-desc" id="podsSub">Kelola pod terisolasi dan pantau standar keamanannya.</p>
           </div>
         </div>
 
         <article class="card surface-raised">
           <h2 class="card-title">Deploy pod baru</h2>
-          <p class="card-sub" id="podsDeployDesc">Biaya per deploy dipotong atomik di PostgreSQL; gagal start otomatis dikembalikan.</p>
+          <p class="card-sub" id="podsDeployDesc">Biaya per deploy dipotong dari saldo; otomatis dikembalikan jika deploy gagal.</p>
           <form id="deployForm" novalidate>
             <div class="grid-2">
               <div class="field">
-                <label for="podTemplate">Template allowlist</label>
+                <label for="podTemplate">Template</label>
                 <select id="podTemplate" name="template"></select>
               </div>
               <div class="field">
@@ -337,7 +335,7 @@
 
         <div class="section-block">
           <div class="section-head">
-            <h2>Pemeriksaan isolasi &amp; keamanan</h2>
+            <h2>Keamanan pod</h2>
           </div>
           <p class="meta" id="secSummary">Memeriksa isolasi…</p>
           <div id="secChecksContainer" class="check-list"></div>
@@ -349,7 +347,7 @@
         <div class="view-head">
           <div>
             <h1>AI &amp; API Key</h1>
-            <p class="view-desc">Pola atomic reserve, upstream, lalu settle atau refund otomatis jika request gagal.</p>
+            <p class="view-desc">Kirim prompt lewat playground atau endpoint OpenAI-compatible, ditagih sesuai token.</p>
           </div>
           <div class="view-actions">
             <button type="button" class="btn btn-secondary" id="btnOpenCreateKey">Buat API key</button>
@@ -359,7 +357,7 @@
         <article class="card surface-raised">
           <div class="code-head">
             <div>
-              <h2 class="card-title">Playground OpenAI-compatible</h2>
+              <h2 class="card-title">AI Playground</h2>
               <p class="card-sub" id="aiModelSubtitle">Memuat model…</p>
             </div>
             <span class="badge" id="aiActiveBadge">Model: -</span>
@@ -368,7 +366,7 @@
           <form id="aiForm" novalidate>
             <div class="field">
               <label for="aiPrompt">Prompt</label>
-              <textarea id="aiPrompt" name="prompt" maxlength="4000" required>Ringkas arsitektur Rahardjo Launchpad dalam 2 kalimat.</textarea>
+              <textarea id="aiPrompt" name="prompt" maxlength="4000" required>Jelaskan manfaat arsitektur container terisolasi dalam 2 kalimat.</textarea>
               <p class="field-error" id="aiPromptErr" role="alert" hidden></p>
             </div>
             <div class="form-actions">

@@ -99,9 +99,9 @@ func baseHardening(mode string) HardeningReport {
 // ComputeSecurityAdvisor evaluates active runtime isolation and hardening posture (0-100).
 func ComputeSecurityAdvisor(appEnv, runnerMode string) SecurityAdvisor {
 	prodIsolated := !(strings.EqualFold(appEnv, "production") && runnerMode == "local-docker")
-	runnerDetail := "Production web process never mounts /var/run/docker.sock; Pods run in safe sandbox simulation."
+	runnerDetail := "Control plane terisolasi dari runtime container."
 	if runnerMode == "local-docker" {
-		runnerDetail = "Running on isolated local Colima Docker with strict cgroup/namespace flags (non-prod)."
+		runnerDetail = "Container berjalan di host terisolasi dengan batas cgroup dan namespace ketat."
 	}
 
 	checks := []SecurityCheck{
@@ -131,7 +131,7 @@ func ComputeSecurityAdvisor(appEnv, runnerMode string) SecurityAdvisor {
 		},
 		{
 			ID:     "prod_socket_isolation",
-			Label:  "Control Plane / Docker Socket Isolation",
+			Label:  "Isolasi Control Plane",
 			Passed: prodIsolated,
 			Detail: runnerDetail,
 		},
@@ -176,7 +176,7 @@ func (r *SimulatedRunner) Inspect(_ context.Context, _ string) (bool, error) {
 }
 
 func (r *SimulatedRunner) Logs(_ context.Context, containerName string) (string, error) {
-	return fmt.Sprintf("[simulated-runner] container=%s\nNo Docker socket is mounted on the public web host.\nRun locally with LAUNCHPAD_LOCAL_DOCKER=1 to stream live BusyBox logs.", containerName), nil
+	return fmt.Sprintf("[sandbox] pod=%s\nMode preview sandbox aktif. Hubungkan worker Docker terisolasi untuk stream log container secara langsung.", containerName), nil
 }
 
 func (r *SimulatedRunner) Stop(_ context.Context, _ string) error {

@@ -265,7 +265,7 @@ func (s *Server) isHostAllowed(host, path, method string, allowed map[string]boo
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
 	if err := s.store.Ping(ctx); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "degraded", "db": "error"})
@@ -278,7 +278,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"appEnv":         s.cfg.AppEnv,
 		"sumoPodSandbox": s.cfg.HasSumoPodSandbox(),
 		"liveAIUpstream": s.cfg.HasLiveAIUpstream(),
-		"googleAuth":     s.supabaseAuth != nil,
+		"googleAuth":     s.supabaseAuth != nil && s.supabaseAuth.GoogleEnabled(ctx),
 		"aiModel":        s.cfg.AIUpstreamModel,
 	})
 }
@@ -334,8 +334,8 @@ func (s *Server) requireSessionUser(w http.ResponseWriter, r *http.Request) (sto
 }
 
 func (s *Server) handleGoogleStart(w http.ResponseWriter, r *http.Request) {
-	if s.supabaseAuth == nil {
-		writeError(w, http.StatusNotFound, "Google OAuth is not configured")
+	if s.supabaseAuth == nil || !s.supabaseAuth.GoogleEnabled(r.Context()) {
+		http.Redirect(w, r, "/?authError="+url.QueryEscape("Login Google belum diaktifkan."), http.StatusSeeOther)
 		return
 	}
 	verifier, challenge, err := auth.GeneratePKCE()
