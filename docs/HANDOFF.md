@@ -1,6 +1,6 @@
 # Handoff Kanonis — Rahardjo Launchpad (`intern-sumopod`)
 
-Status produksi terakhir terverifikasi pada 9 Desember 2026 (WIB). [Demo publik](https://launchpad.rahardjo.dev) · [Repositori publik](https://github.com/iqbalraihanfr/rahardjo-launchpad) · [Panduan deploy](DEPLOY_COOLIFY.md) · [Bukti verifikasi](VERIFICATION.md)
+Status produksi terakhir terverifikasi pada 10 Desember 2026 (WIB). [Demo publik](https://launchpad.rahardjo.dev) · [Repositori publik](https://github.com/iqbalraihanfr/rahardjo-launchpad) · [Panduan deploy](DEPLOY_COOLIFY.md) · [Bukti verifikasi](VERIFICATION.md)
 
 ## Keputusan aktif
 
@@ -12,12 +12,13 @@ Status produksi terakhir terverifikasi pada 9 Desember 2026 (WIB). [Demo publik]
 
 ## Bukti produksi terakhir
 
-- `GET /healthz` mengembalikan `production`, `db: ok`, `runtime: remote-docker`, `googleAuth: true`, `liveAIUpstream: true`, dan `sumoPodSandbox: true`.
-- Sandbox QRIS dan webhook Svix terverifikasi lewat akun uji pemilik. Deploy pod nyata, inspeksi isolasi container, baca log, dan penghentian pod berhasil. Aplikasi produksi lain di VPS yang sama mengembalikan HTTP 200.
-- Redirect Google ke Supabase PKCE dan CSP ketat (`script-src 'self'; style-src 'self'`) terverifikasi. Google OAuth masih tercatat dalam mode Testing pada verifikasi terakhir.
+- Coolify merilis `49481ec` pada 10 Desember 2026 pukul 00:55 WIB. `GET /healthz` mengembalikan `production`, `db: ok`, `runtime: remote-docker`, `googleAuth: true`, `liveAIUpstream: true`, `sumoPodSandbox: true`, dan `starterCredits: 50`.
+- Akun baru mendapat satu hibah 50 kredit. Deploy, pembacaan log, dan penghentian `heartbeat-worker` berhasil. AI Playground menagih 2 kredit, lalu simulasi auto-refund mempertahankan saldo. Pergantian akun dan tampilan 360 px lulus.
+- Order SumoPod Sandbox minimum Rp1.000 berhasil dibuat dan checkout terbuka. Order masih `pending`. Kredit dari webhook dan pengiriman ulang belum terverifikasi untuk rilis ini. Penerimaan webhook Svix pada rilis sebelumnya tercatat pada 9 Desember. [Bukti verifikasi](VERIFICATION.md)
+- Google OAuth berstatus **In production** setelah halaman privasi dan ketentuan ditautkan. Redirect Supabase PKCE S256 terverifikasi. Google menyatakan verifikasi scope tidak diperlukan dan menampilkan pemberitahuan bahwa branding belum ditampilkan kepada pengguna.
 
-## Rilis berikutnya dan operasional demo
+## Operasional demo
 
-- Setelah rilis SMP-007, atur `STARTER_CREDITS=50` dan cek bahwa akun baru menerima hibah satu kali. Jalur ulasan mencakup daftar akun, deploy dan baca log pod, lalu jalankan satu permintaan AI.
-- Nyalakan Colima, `runnerd`, dan `cloudflared` saat demo pod berlangsung. Jika Google OAuth masih dalam mode Testing, tambahkan akun penguji yang berwenang ke daftar Google Test Users.
+- Coolify memakai `STARTER_CREDITS=50` dan `ALLOW_SANDBOX_SIMULATOR=1`. Jalur ulasan mencakup daftar akun, deploy dan baca log pod, lalu jalankan satu permintaan AI.
+- Nyalakan Colima, `runnerd`, dan `cloudflared` saat demo pod berlangsung.
 - Langkah lanjutan mencakup VM sandbox khusus 24/7 dengan Cloudflare Access service token, batas RPM/TPM per API key melalui Redis, dan settlement untuk SSE `stream: true`.

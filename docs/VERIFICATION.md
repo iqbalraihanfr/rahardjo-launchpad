@@ -272,3 +272,21 @@ Verified locally and live on `https://launchpad.rahardjo.dev` (`2026-12-09T23:33
   - Live HTML & asset checks: `cpu_icons=2`, `sparkle_icons=0`, `vb24=1`, `vb256=18`, `/assets/app.js` `shortImageName=2`.
   - Restarted local `launchpad-runnerd` + `cloudflared` tunnel: `POST https://runner.rahardjo.dev/v1/healthz` -> `401`.
   - Co-hosted production applications returned HTTP 200.
+
+## 12. SMP-007 production release (`49481ec`)
+
+Verified on 10 December 2026 (WIB). Coolify started the redeploy at 00:55:34 and finished in 1 minute 32 seconds. HTTP 503 responses were observed during cutover. Production returned HTTP 200 after rollout. The runtime log showed one production startup and no panics, 5xx entries, or apparent secrets.
+
+`go vet ./...`, `go test -race -count=1 -p 1 ./...` against PostgreSQL on `127.0.0.1:5433`, `node --check` for all asset scripts, `gofmt` on touched Go files, and the inline-style checks passed. With `AbortSignal.prototype.throwIfAborted` removed, login failed on `a3023be` and login, dashboard load, and logout passed on `49481ec`.
+
+| Live check | Result | Evidence |
+| --- | --- | --- |
+| Health | PASS | `/healthz` returned `production`, `db: ok`, `remote-docker`, `googleAuth: true`, `liveAIUpstream: true`, `sumoPodSandbox: true`, and `starterCredits: 50`. |
+| Headers and legal | PASS | Strict CSP, HSTS, and `nosniff` were present. `/privacy`, `/terms`, and `/favicon.ico` returned 200. The auth footer linked to both legal pages. |
+| Google OAuth | PASS | Start returned 302 to Supabase with `provider=google` and `code_challenge_method=s256`. The consent app was published **In production** after saving the legal URLs. Google says scope verification is unnecessary and branding is currently hidden. Verification covered the Launchpad redirect. |
+| Starter credits | PASS | Registration gave 50 credits with one `starter_grant`. Logout and login preserved the balance and grant count. |
+| Pod lifecycle | PASS | Rebuilt `runnerd` used the pinned image on isolated Colima. Unsigned tunnel POST returned 401. `heartbeat-worker` ran, returned 23 log ticks, and stopped. The 10-credit deploy left a balance and ledger total of 40. Zero demo containers remained. |
+| AI and refund | PASS | One free-tier playground request returned a receipt for 51 prompt and 45 completion tokens, charging 2 credits. Simulated failure recorded `-8` and `+8`, leaving the balance and ledger at 38. |
+| Sandbox checkout | PASS | The minimum Rp1,000 test order opened its hosted sandbox QRIS checkout. The order was `pending` with balance 38 and zero `topup` rows. |
+| Sandbox settlement and resend | UNVERIFIED | The checkout offered QRIS payment and no simulation action. Google SSO reached SumoPod, where the Sandbox dashboard offered project creation and showed no existing project or webhook. No funds moved. |
+| Account switch and 360 px layout | PASS | The second account showed its own starter grant and key. The first key, AI reply, and order were absent. All four views fit the 360 px viewport with zero CSP violation events during browser QA. |
