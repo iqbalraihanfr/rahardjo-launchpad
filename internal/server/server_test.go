@@ -304,8 +304,22 @@ func TestWebhookSignatureAnd16ParallelIdempotency(t *testing.T) {
 	}
 }
 
+type fullCostMockUpstream struct{}
+
+func (fullCostMockUpstream) Name() string { return "full-cost-mock" }
+func (fullCostMockUpstream) ChatCompletion(_ context.Context, req ai.ChatRequest) (ai.ChatResponse, error) {
+	return ai.ChatResponse{
+		ID:      "chatcmpl-full",
+		Object:  "chat.completion",
+		Created: 123,
+		Model:   req.Model,
+		Choices: []ai.ChatChoice{{Index: 0, Message: ai.ChatMessage{Role: "assistant", Content: "full cost reply"}, FinishReason: "stop"}},
+		Usage:   ai.UsageInfo{PromptTokens: 500, CompletionTokens: 600, TotalTokens: 1100},
+	}, nil
+}
+
 func TestAIGateway50ParallelOverspendProtection(t *testing.T) {
-	st, _, h, _ := setupTestEnv(t, nil)
+	st, _, h, _ := setupTestEnv(t, fullCostMockUpstream{})
 
 	reg := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/register", `{"username":"aiuser","password":"strongpassword1"}`, nil, nil)
 	regData := decodeMap(t, reg, http.StatusCreated)
@@ -438,10 +452,15 @@ func TestPersistenceAcrossServerRestart(t *testing.T) {
 
 	decodeMap(t, doReq(h1, http.MethodPost, "http://127.0.0.1:8080/api/projects",
 		`{"name":"pod-persist","template":"sleep-sandbox"}`, cookies, nil), http.StatusCreated)
-	decodeMap(t, doReq(h1, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
+	aiRec := doReq(h1, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
 		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"persist check"}]}`, nil, map[string]string{
 			"Authorization": "Bearer " + apiKey,
-		}), http.StatusOK)
+		})
+	decodeMap(t, aiRec, http.StatusOK)
+	aiCharged, err := strconv.ParseInt(aiRec.Header().Get("X-Launchpad-Credits-Charged"), 10, 64)
+	if err != nil || aiCharged <= 0 {
+		t.Fatalf("expected positive X-Launchpad-Credits-Charged header, got %q (err=%v)", aiRec.Header().Get("X-Launchpad-Credits-Charged"), err)
+	}
 
 	// Simulate full process restart: brand-new Store & Server instances against same Postgres.
 	st2 := store.New(pool)
@@ -456,11 +475,16 @@ func TestPersistenceAcrossServerRestart(t *testing.T) {
 
 	dash := decodeMap(t, doReq(h2, http.MethodGet, "http://127.0.0.1:8080/api/dashboard", "", cookies2, nil), http.StatusOK)
 	bal := int64(dash["user"].(map[string]any)["balance"].(float64))
-	if bal != 82 {
-		t.Fatalf("expected persisted balance 82 (100 - 10 - 8), got %d", bal)
+	wantBal := int64(100 - 10 - aiCharged)
+	if bal != wantBal {
+		t.Fatalf("expected persisted balance %d (100 - 10 - %d), got %d", wantBal, aiCharged, bal)
 	}
-	if len(dash["ledger"].([]any)) != 3 {
-		t.Fatalf("expected 3 persisted ledger entries, got %d", len(dash["ledger"].([]any)))
+	wantLedgerRows := 3
+	if aiCharged < 8 {
+		wantLedgerRows = 4
+	}
+	if len(dash["ledger"].([]any)) != wantLedgerRows {
+		t.Fatalf("expected %d persisted ledger entries, got %d", wantLedgerRows, len(dash["ledger"].([]any)))
 	}
 	if len(dash["deployments"].([]any)) != 1 {
 		t.Fatalf("expected 1 persisted deployment, got %d", len(dash["deployments"].([]any)))
@@ -565,10 +589,18 @@ func TestGeminiHydrogenAliasReasoningAndSimRefund(t *testing.T) {
 	}
 
 	// Alias "gpt-4o-mini" maps to gemini-4-hydrogen and defaults reasoning_effort to "low".
-	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
+	r1 := doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
 		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"ping"}]}`, nil, map[string]string{
 			"Authorization": "Bearer " + apiKey,
-		}), http.StatusOK)
+		})
+	decodeMap(t, r1, http.StatusOK)
+	if r1.Header().Get("X-Launchpad-Credits-Reserved") != "8" ||
+		r1.Header().Get("X-Launchpad-Credits-Charged") != "2" ||
+		r1.Header().Get("X-Launchpad-Credits-Refunded") != "6" ||
+		r1.Header().Get("X-Launchpad-Upstream-Model") != "gemini-4-hydrogen" {
+		t.Fatalf("unexpected token billing headers: %v", r1.Header())
+	}
+
 	// Explicit reasoning_effort "xhigh" is preserved.
 	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
 		`{"model":"gemini-4-hydrogen","reasoning_effort":"xhigh","messages":[{"role":"user","content":"ping2"}]}`, nil, map[string]string{
@@ -593,7 +625,83 @@ func TestGeminiHydrogenAliasReasoningAndSimRefund(t *testing.T) {
 		t.Fatalf("expected simulateError not to call live upstream")
 	}
 	dashAfter := decodeMap(t, doReq(h, http.MethodGet, "http://127.0.0.1:8080/api/dashboard", "", cookies, nil), http.StatusOK)
-	if int64(dashAfter["user"].(map[string]any)["balance"].(float64)) != 84 {
-		t.Fatalf("expected balance 84 (100 - 2*8, sim refunded), got %v", dashAfter["user"].(map[string]any)["balance"])
+	if int64(dashAfter["user"].(map[string]any)["balance"].(float64)) != 96 {
+		t.Fatalf("expected balance 96 (100 - 2*2, sim refunded), got %v", dashAfter["user"].(map[string]any)["balance"])
+	}
+
+	// T2 Security Guard: sandbox simulator must reject non-sandbox ("sumopod") orders with 403.
+	st, _, hSumo, _ := setupTestEnv(t, nil, func(c *config.Config) {
+		c.SumoPodPayAPIKey = "sp_test_key"
+		c.SumoPodPayWebhookSecret = "whtok_test"
+	})
+	regSumo := decodeMap(t, doReq(hSumo, http.MethodPost, "http://127.0.0.1:8080/api/register", `{"username":"sumouser","password":"strongpassword1"}`, nil, nil), http.StatusCreated)
+	sumoUserID := regSumo["user"].(map[string]any)["id"].(string)
+	if _, err := st.CreatePayment(context.Background(), store.Payment{
+		ID:       "pay_sumo_test",
+		UserID:   sumoUserID,
+		Provider: "sumopod",
+		OrderID:  "ORD-SUMO-GUARD-1",
+		Amount:   10000,
+		Status:   "pending",
+	}); err != nil {
+		t.Fatalf("seed sumopod payment: %v", err)
+	}
+	cookiesSumo := doReq(hSumo, http.MethodPost, "http://127.0.0.1:8080/api/login", `{"username":"sumouser","password":"strongpassword1"}`, nil, nil).Result().Cookies()
+	decodeMap(t, doReq(hSumo, http.MethodPost, "http://127.0.0.1:8080/api/sandbox/confirm",
+		`{"orderId":"ORD-SUMO-GUARD-1"}`, cookiesSumo, nil), http.StatusForbidden)
+}
+
+func TestAIDynamicTokenSettlementAndIdempotentStoreGuards(t *testing.T) {
+	st, _, h, _ := setupTestEnv(t, nil)
+
+	reg := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/register", `{"username":"dynuser","password":"strongpassword1"}`, nil, nil)
+	regData := decodeMap(t, reg, http.StatusCreated)
+	userID := regData["user"].(map[string]any)["id"].(string)
+	apiKey := regData["apiKey"].(string)
+	cookies := reg.Result().Cookies()
+
+	topup := decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/topups", `{"amount":100}`, cookies, nil), http.StatusCreated)
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/sandbox/confirm",
+		fmt.Sprintf(`{"orderId":%q}`, topup["orderId"].(string)), cookies, nil), http.StatusOK)
+
+	rec := doReq(h, http.MethodPost, "http://127.0.0.1:8080/v1/chat/completions",
+		`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"short prompt"}]}`, nil, map[string]string{
+			"Authorization": "Bearer " + apiKey,
+		})
+	decodeMap(t, rec, http.StatusOK)
+	if rec.Header().Get("X-Launchpad-Credits-Reserved") != "8" ||
+		rec.Header().Get("X-Launchpad-Credits-Charged") != "1" ||
+		rec.Header().Get("X-Launchpad-Credits-Refunded") != "7" ||
+		rec.Header().Get("X-Launchpad-Balance") != "99" {
+		t.Fatalf("unexpected dynamic settlement headers: %v", rec.Header())
+	}
+
+	u, _ := st.GetUserByID(context.Background(), userID)
+	sum, _ := st.SumLedger(context.Background(), userID)
+	if u.Balance != 99 || sum != 99 {
+		t.Fatalf("expected balance=99 and ledgerSum=99, got %d / %d", u.Balance, sum)
+	}
+
+	entries, _ := st.ListLedger(context.Background(), userID, 10)
+	var sawSettleRefund bool
+	for _, e := range entries {
+		if e.Kind == "ai_settle_refund" && e.Delta == 7 {
+			sawSettleRefund = true
+		}
+	}
+	if !sawSettleRefund {
+		t.Fatalf("expected ai_settle_refund (+7) in ledger, got %+v", entries)
+	}
+
+	// Verify Store SettleAIUsage / RefundAIUsage are idempotent if called twice on same usage row.
+	bal1, err := st.ReserveAIUsage(context.Background(), "aiu_idem_1", "ldg_res_1", userID, "", "gpt-4o-mini", "mock-local", 8)
+	if err != nil || bal1 != 91 {
+		t.Fatalf("reserve failed: bal=%d err=%v", bal1, err)
+	}
+	sBal1, _ := st.SettleAIUsage(context.Background(), "aiu_idem_1", "ldg_s1", userID, "", 8, 2, 10, 10)
+	sBal2, _ := st.SettleAIUsage(context.Background(), "aiu_idem_1", "ldg_s2", userID, "", 8, 2, 10, 10)
+	rBal, _ := st.RefundAIUsage(context.Background(), "aiu_idem_1", "ldg_r1", userID, "", 8, "dup")
+	if sBal1 != 97 || sBal2 != 97 || rBal != 97 {
+		t.Fatalf("idempotent settle/refund violated balance: s1=%d s2=%d r=%d", sBal1, sBal2, rBal)
 	}
 }

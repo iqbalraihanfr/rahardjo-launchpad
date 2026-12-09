@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestOpenAIUpstreamFallbackOn503(t *testing.T) {
@@ -102,5 +103,123 @@ func TestOpenAIUpstreamNoFallbackOn401(t *testing.T) {
 	defer mu.Unlock()
 	if len(attempts) != 1 {
 		t.Fatalf("expected 1 attempt without fallback on 401, got %d (%#v)", len(attempts), attempts)
+	}
+}
+
+func TestOpenAIUpstreamCircuitBreakerSkipsCooledModel(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		attempts []string
+		failH2   = true
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req ChatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		attempts = append(attempts, req.Model)
+		shouldFail := failH2 && req.Model == "gemini-4-hydrogen"
+		mu.Unlock()
+
+		if shouldFail {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":503,"message":"overloaded"}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(ChatResponse{
+			ID:      "chatcmpl-cb",
+			Model:   req.Model,
+			Choices: []ChatChoice{{Index: 0, Message: ChatMessage{Role: "assistant", Content: "ok"}, FinishReason: "stop"}},
+			Usage:   UsageInfo{PromptTokens: 12, CompletionTokens: 8, TotalTokens: 20},
+		})
+	}))
+	defer srv.Close()
+
+	now := time.Unix(1700000000, 0)
+	up := &OpenAIUpstream{
+		BaseURL:          srv.URL,
+		APIKey:           "test-key",
+		FallbackModels:   []string{"gemini-2.5-flash"},
+		CooldownDuration: 60 * time.Second,
+		Now:              func() time.Time { return now },
+		Client:           srv.Client(),
+	}
+
+	// Req 1: Hydrogen 503 -> falls back to gemini-2.5-flash and puts Hydrogen in 60s cooldown.
+	r1, err := up.ChatCompletion(context.Background(), ChatRequest{Model: "gemini-4-hydrogen", Messages: []ChatMessage{{Role: "user", Content: "hi"}}})
+	if err != nil || r1.Model != "gemini-2.5-flash" {
+		t.Fatalf("req1 unexpected: resp=%+v err=%v", r1, err)
+	}
+
+	// Req 2 (within 60s): skips Hydrogen completely and goes straight to gemini-2.5-flash.
+	now = now.Add(30 * time.Second)
+	r2, err := up.ChatCompletion(context.Background(), ChatRequest{Model: "gemini-4-hydrogen", Messages: []ChatMessage{{Role: "user", Content: "hi2"}}})
+	if err != nil || r2.Model != "gemini-2.5-flash" {
+		t.Fatalf("req2 unexpected: resp=%+v err=%v", r2, err)
+	}
+
+	// Req 3 (after >60s): Hydrogen recovered and is probed again.
+	mu.Lock()
+	failH2 = false
+	mu.Unlock()
+	now = now.Add(35 * time.Second)
+	r3, err := up.ChatCompletion(context.Background(), ChatRequest{Model: "gemini-4-hydrogen", Messages: []ChatMessage{{Role: "user", Content: "hi3"}}})
+	if err != nil || r3.Model != "gemini-4-hydrogen" {
+		t.Fatalf("req3 unexpected: resp=%+v err=%v", r3, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-flash", "gemini-4-hydrogen"}
+	if strings.Join(attempts, ",") != strings.Join(want, ",") {
+		t.Fatalf("expected attempts %v, got %v", want, attempts)
+	}
+}
+
+func TestOpenAIUpstreamEmptyContentTriggersFailover(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req ChatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		content := "valid reply"
+		if req.Model == "gemini-4-hydrogen" {
+			content = "   "
+		}
+		_ = json.NewEncoder(w).Encode(ChatResponse{
+			ID:      "chatcmpl-empty",
+			Model:   req.Model,
+			Choices: []ChatChoice{{Index: 0, Message: ChatMessage{Role: "assistant", Content: content}, FinishReason: "length"}},
+			Usage:   UsageInfo{PromptTokens: 10, CompletionTokens: 0, TotalTokens: 10},
+		})
+	}))
+	defer srv.Close()
+
+	up := &OpenAIUpstream{
+		BaseURL:        srv.URL,
+		APIKey:         "test-key",
+		FallbackModels: []string{"gemini-2.5-flash"},
+		Client:         srv.Client(),
+	}
+	resp, err := up.ChatCompletion(context.Background(), ChatRequest{
+		Model:    "gemini-4-hydrogen",
+		Messages: []ChatMessage{{Role: "user", Content: "halo"}},
+	})
+	if err != nil || resp.Model != "gemini-2.5-flash" {
+		t.Fatalf("expected failover on empty content, got resp=%+v err=%v", resp, err)
+	}
+}
+
+func TestCalculateTokenCredits(t *testing.T) {
+	if got := CalculateTokenCredits("gemini-2.5-flash", UsageInfo{PromptTokens: 10, CompletionTokens: 10}, 8); got != 1 {
+		t.Fatalf("expected min 1 credit for tiny gemini-2.5-flash prompt, got %d", got)
+	}
+	if got := CalculateTokenCredits("gemini-4-hydrogen", UsageInfo{PromptTokens: 10, CompletionTokens: 10}, 8); got != 2 {
+		t.Fatalf("expected min 2 credits for tiny hydrogen prompt, got %d", got)
+	}
+	// 250 prompt * 8/1000 (=2.0) + 125 completion * 24/1000 (=3.0) => 5 credits.
+	if got := CalculateTokenCredits("gemini-4-hydrogen", UsageInfo{PromptTokens: 250, CompletionTokens: 125}, 8); got != 5 {
+		t.Fatalf("expected 5 proportional credits, got %d", got)
+	}
+	// Clamped to maxReserve=8 even for large token totals.
+	if got := CalculateTokenCredits("gemini-4-hydrogen", UsageInfo{PromptTokens: 2000, CompletionTokens: 2000}, 8); got != 8 {
+		t.Fatalf("expected clamped maxReserve=8, got %d", got)
 	}
 }

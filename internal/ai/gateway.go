@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -99,19 +101,72 @@ func (m *MockUpstream) ChatCompletion(_ context.Context, req ChatRequest) (ChatR
 	}, nil
 }
 
+// ModelPricing defines per-1K token credit weights and minimum floor per request.
+type ModelPricing struct {
+	InputPer1K  float64
+	OutputPer1K float64
+	MinCredits  int64
+}
+
+// PricingForModel returns transparent credit pricing calibrated per model family.
+func PricingForModel(model string) ModelPricing {
+	m := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case strings.Contains(m, "hydrogen"):
+		return ModelPricing{InputPer1K: 8.0, OutputPer1K: 24.0, MinCredits: 2}
+	case strings.Contains(m, "gemini-3"):
+		return ModelPricing{InputPer1K: 6.0, OutputPer1K: 18.0, MinCredits: 2}
+	default:
+		return ModelPricing{InputPer1K: 4.0, OutputPer1K: 12.0, MinCredits: 1}
+	}
+}
+
+// CalculateTokenCredits computes actual credits from reported tokens, clamped to [MinCredits, maxReserve].
+func CalculateTokenCredits(model string, usage UsageInfo, maxReserve int64) int64 {
+	p := PricingForModel(model)
+	raw := (float64(usage.PromptTokens)/1000.0)*p.InputPer1K + (float64(usage.CompletionTokens)/1000.0)*p.OutputPer1K
+	credits := int64(math.Ceil(raw))
+	if credits < p.MinCredits {
+		credits = p.MinCredits
+	}
+	if maxReserve > 0 && credits > maxReserve {
+		credits = maxReserve
+	}
+	return credits
+}
+
 // OpenAIUpstream forwards chat completion requests to an explicitly configured OpenAI-compatible API.
 type OpenAIUpstream struct {
 	BaseURL                string
 	APIKey                 string
 	DefaultReasoningEffort string
 	FallbackModels         []string
+	CooldownDuration       time.Duration
+	Now                    func() time.Time
 	Client                 *http.Client
+
+	mu            sync.Mutex
+	cooldownUntil map[string]time.Time
 }
 
 func (o *OpenAIUpstream) Name() string { return "openai-compatible" }
 
+func (o *OpenAIUpstream) now() time.Time {
+	if o.Now != nil {
+		return o.Now()
+	}
+	return time.Now()
+}
+
+func (o *OpenAIUpstream) cooldown() time.Duration {
+	if o.CooldownDuration > 0 {
+		return o.CooldownDuration
+	}
+	return 60 * time.Second
+}
+
 func (o *OpenAIUpstream) candidateModels(primary string) []string {
-	candidates := make([]string, 0, 1+len(o.FallbackModels))
+	raw := make([]string, 0, 1+len(o.FallbackModels))
 	seen := make(map[string]struct{}, 1+len(o.FallbackModels))
 	add := func(m string) {
 		m = strings.TrimSpace(m)
@@ -122,13 +177,47 @@ func (o *OpenAIUpstream) candidateModels(primary string) []string {
 			return
 		}
 		seen[m] = struct{}{}
-		candidates = append(candidates, m)
+		raw = append(raw, m)
 	}
 	add(primary)
 	for _, fb := range o.FallbackModels {
 		add(fb)
 	}
-	return candidates
+
+	now := o.now()
+	healthy := make([]string, 0, len(raw))
+	o.mu.Lock()
+	for _, m := range raw {
+		until, cooled := o.cooldownUntil[m]
+		if !cooled || !now.Before(until) {
+			if cooled {
+				delete(o.cooldownUntil, m)
+			}
+			healthy = append(healthy, m)
+		}
+	}
+	o.mu.Unlock()
+
+	if len(healthy) > 0 {
+		return healthy
+	}
+	// If all models are currently in cooldown, probe in priority order so recovery works.
+	return raw
+}
+
+func (o *OpenAIUpstream) markHealthy(model string) {
+	o.mu.Lock()
+	delete(o.cooldownUntil, model)
+	o.mu.Unlock()
+}
+
+func (o *OpenAIUpstream) markCooldown(model string) {
+	o.mu.Lock()
+	if o.cooldownUntil == nil {
+		o.cooldownUntil = make(map[string]time.Time)
+	}
+	o.cooldownUntil[model] = o.now().Add(o.cooldown())
+	o.mu.Unlock()
 }
 
 func isRetryableStatus(statusCode int) bool {
@@ -159,13 +248,21 @@ func (o *OpenAIUpstream) ChatCompletion(ctx context.Context, req ChatRequest) (C
 		attemptReq := req
 		attemptReq.Model = candidate
 		out, statusCode, err := o.doSingleAttempt(ctx, attemptReq)
+		if err == nil && (len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "") {
+			statusCode = http.StatusBadGateway
+			err = fmt.Errorf("upstream returned empty message content for model %s", candidate)
+		}
 		if err == nil {
+			o.markHealthy(candidate)
 			if strings.TrimSpace(out.Model) == "" {
 				out.Model = candidate
 			}
 			return out, nil
 		}
 		lastErr = err
+		if statusCode == 0 || isRetryableStatus(statusCode) {
+			o.markCooldown(candidate)
+		}
 		if idx == len(candidates)-1 || ctx.Err() != nil {
 			break
 		}

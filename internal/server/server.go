@@ -28,6 +28,16 @@ import (
 
 var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,23}$`)
 
+var dummyBcryptHash = mustDummyBcryptHash()
+
+func mustDummyBcryptHash() []byte {
+	h, err := bcrypt.GenerateFromPassword([]byte("rahardjo-dummy-timing-guard"), bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
 const maxActivePodsPerUser = 3
 
 type Server struct {
@@ -372,7 +382,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	username := strings.ToLower(strings.TrimSpace(in.Username))
 	u, err := s.store.GetUserByUsername(r.Context(), username)
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(in.Password)) != nil {
+	hashToCheck := dummyBcryptHash
+	if err == nil {
+		hashToCheck = []byte(u.PasswordHash)
+	}
+	pwErr := bcrypt.CompareHashAndPassword(hashToCheck, []byte(in.Password))
+	if err != nil || pwErr != nil {
 		writeError(w, http.StatusUnauthorized, "Invalid username or password")
 		return
 	}
@@ -737,6 +752,10 @@ func (s *Server) handleSandboxConfirm(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to query order")
 		return
 	}
+	if p.Provider != "sandbox" {
+		writeError(w, http.StatusForbidden, "Only local sandbox orders can be confirmed with the simulator")
+		return
+	}
 
 	eventID := "evt-" + p.OrderID
 	payloadBytes, _ := json.Marshal(map[string]any{
@@ -927,36 +946,48 @@ func (s *Server) handleStopPod(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dep)
 }
 
-func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKeyID string, req ai.ChatRequest, simulateErr bool) (ai.ChatResponse, int64, int64, int, string) {
+type aiCompletionResult struct {
+	resp            ai.ChatResponse
+	reserved        int64
+	charged         int64
+	refundedCredits int64
+	balance         int64
+	requestedModel  string
+	code            int
+	errMsg          string
+}
+
+func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKeyID string, req ai.ChatRequest, simulateErr bool) aiCompletionResult {
 	if len(req.Messages) == 0 {
-		return ai.ChatResponse{}, 0, 0, http.StatusBadRequest, "messages must contain at least one item"
+		return aiCompletionResult{code: http.StatusBadRequest, errMsg: "messages must contain at least one item"}
 	}
 	totalBytes := 0
 	for _, m := range req.Messages {
 		trimmed := strings.TrimSpace(m.Content)
 		if trimmed == "" {
-			return ai.ChatResponse{}, 0, 0, http.StatusBadRequest, "message content must not be empty"
+			return aiCompletionResult{code: http.StatusBadRequest, errMsg: "message content must not be empty"}
 		}
 		totalBytes += len(trimmed)
 	}
 	if totalBytes > 4000 {
-		return ai.ChatResponse{}, 0, 0, http.StatusBadRequest, "prompt exceeds 4000 bytes limit"
+		return aiCompletionResult{code: http.StatusBadRequest, errMsg: "prompt exceeds 4000 bytes limit"}
 	}
 	reqModel := strings.TrimSpace(req.Model)
 	if reqModel == "" || (s.cfg.HasLiveAIUpstream() && (strings.EqualFold(reqModel, "gpt-4o-mini") || strings.EqualFold(reqModel, "default"))) {
 		req.Model = s.cfg.AIUpstreamModel
 	}
+	requestedModel := req.Model
 
 	reserved := s.cfg.AIRequestCost
 	usageID := newID("aiu")
-	if _, err := s.store.ReserveAIUsage(ctx, usageID, newID("ldg"), user.ID, apiKeyID, req.Model, s.aiUpstream.Name(), reserved); err != nil {
+	if _, err := s.store.ReserveAIUsage(ctx, usageID, newID("ldg"), user.ID, apiKeyID, requestedModel, s.aiUpstream.Name(), reserved); err != nil {
 		if errors.Is(err, store.ErrInsufficientCredits) {
-			return ai.ChatResponse{}, 0, 0, http.StatusPaymentRequired, "Insufficient demo credits"
+			return aiCompletionResult{code: http.StatusPaymentRequired, errMsg: "Insufficient demo credits"}
 		}
 		if errors.Is(err, store.ErrBudgetExceeded) {
-			return ai.ChatResponse{}, 0, 0, http.StatusPaymentRequired, "API key budget limit exceeded"
+			return aiCompletionResult{code: http.StatusPaymentRequired, errMsg: "API key budget limit exceeded"}
 		}
-		return ai.ChatResponse{}, 0, 0, http.StatusInternalServerError, "Failed to reserve credits"
+		return aiCompletionResult{code: http.StatusInternalServerError, errMsg: "Failed to reserve credits"}
 	}
 
 	var resp ai.ChatResponse
@@ -971,16 +1002,25 @@ func (s *Server) executeAICompletion(ctx context.Context, user store.User, apiKe
 		refCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		refundBal, _ := s.store.RefundAIUsage(refCtx, usageID, newID("ldg"), user.ID, apiKeyID, reserved, err.Error())
-		return ai.ChatResponse{}, 0, refundBal, http.StatusBadGateway, "AI upstream error; reserved credits refunded"
+		return aiCompletionResult{balance: refundBal, requestedModel: requestedModel, code: http.StatusBadGateway, errMsg: "AI upstream error; reserved credits refunded"}
 	}
 
+	actual := ai.CalculateTokenCredits(resp.Model, resp.Usage, reserved)
 	settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	finalBal, err := s.store.SettleAIUsage(settleCtx, usageID, newID("ldg"), user.ID, apiKeyID, reserved, reserved, resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
+	finalBal, err := s.store.SettleAIUsage(settleCtx, usageID, newID("ldg"), user.ID, apiKeyID, reserved, actual, resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
 	if err != nil {
-		return ai.ChatResponse{}, 0, 0, http.StatusInternalServerError, "Failed to settle AI usage"
+		return aiCompletionResult{code: http.StatusInternalServerError, errMsg: "Failed to settle AI usage"}
 	}
-	return resp, reserved, finalBal, http.StatusOK, ""
+	return aiCompletionResult{
+		resp:            resp,
+		reserved:        reserved,
+		charged:         actual,
+		refundedCredits: reserved - actual,
+		balance:         finalBal,
+		requestedModel:  requestedModel,
+		code:            http.StatusOK,
+	}
 }
 
 func (s *Server) handlePlaygroundAI(w http.ResponseWriter, r *http.Request) {
@@ -998,25 +1038,29 @@ func (s *Server) handlePlaygroundAI(w http.ResponseWriter, r *http.Request) {
 	}
 	content := strings.TrimSpace(in.Prompt)
 	simulateErr := in.SimulateError && s.cfg.AllowSandboxSimulator
-	resp, charged, bal, code, errMsg := s.executeAICompletion(r.Context(), u, "", ai.ChatRequest{
+	res := s.executeAICompletion(r.Context(), u, "", ai.ChatRequest{
 		Model:    in.Model,
 		Messages: []ai.ChatMessage{{Role: "user", Content: content}},
 	}, simulateErr)
-	if code != http.StatusOK {
-		writeJSON(w, code, map[string]any{"error": errMsg, "balance": bal, "refunded": code == http.StatusBadGateway})
+	if res.code != http.StatusOK {
+		writeJSON(w, res.code, map[string]any{"error": res.errMsg, "balance": res.balance, "refunded": res.code == http.StatusBadGateway})
 		return
 	}
 	replyText := ""
-	if len(resp.Choices) > 0 {
-		replyText = resp.Choices[0].Message.Content
+	if len(res.resp.Choices) > 0 {
+		replyText = res.resp.Choices[0].Message.Content
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"reply":    replyText,
-		"model":    resp.Model,
-		"upstream": s.aiUpstream.Name(),
-		"usage":    resp.Usage,
-		"charged":  charged,
-		"balance":  bal,
+		"reply":           replyText,
+		"model":           res.resp.Model,
+		"requestedModel":  res.requestedModel,
+		"failover":        !strings.EqualFold(res.resp.Model, res.requestedModel),
+		"upstream":        s.aiUpstream.Name(),
+		"usage":           res.resp.Usage,
+		"reserved":        res.reserved,
+		"charged":         res.charged,
+		"refundedCredits": res.refundedCredits,
+		"balance":         res.balance,
 	})
 }
 
@@ -1029,22 +1073,25 @@ func (s *Server) handleOpenAICompletions(w http.ResponseWriter, r *http.Request)
 	if !decodeJSON(w, r, &req, 32*1024) {
 		return
 	}
-	resp, charged, bal, code, errMsg := s.executeAICompletion(r.Context(), u, keyRow.ID, req, false)
-	if code != http.StatusOK {
-		w.Header().Set("X-Launchpad-Balance", strconv.FormatInt(bal, 10))
-		writeJSON(w, code, map[string]any{
+	res := s.executeAICompletion(r.Context(), u, keyRow.ID, req, false)
+	if res.code != http.StatusOK {
+		w.Header().Set("X-Launchpad-Balance", strconv.FormatInt(res.balance, 10))
+		writeJSON(w, res.code, map[string]any{
 			"error": map[string]any{
-				"message": errMsg,
+				"message": res.errMsg,
 				"type":    "launchpad_gateway_error",
-				"code":    code,
+				"code":    res.code,
 			},
-			"balance": bal,
+			"balance": res.balance,
 		})
 		return
 	}
-	w.Header().Set("X-Launchpad-Balance", strconv.FormatInt(bal, 10))
-	w.Header().Set("X-Launchpad-Credits-Charged", strconv.FormatInt(charged, 10))
-	writeJSON(w, http.StatusOK, resp)
+	w.Header().Set("X-Launchpad-Balance", strconv.FormatInt(res.balance, 10))
+	w.Header().Set("X-Launchpad-Credits-Reserved", strconv.FormatInt(res.reserved, 10))
+	w.Header().Set("X-Launchpad-Credits-Charged", strconv.FormatInt(res.charged, 10))
+	w.Header().Set("X-Launchpad-Credits-Refunded", strconv.FormatInt(res.refundedCredits, 10))
+	w.Header().Set("X-Launchpad-Upstream-Model", res.resp.Model)
+	writeJSON(w, http.StatusOK, res.resp)
 }
 
 func (s *Server) handleOpenAIModels(w http.ResponseWriter, r *http.Request) {

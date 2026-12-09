@@ -549,9 +549,32 @@ func (s *Store) SettleAIUsage(ctx context.Context, usageID, refundLedgerID, user
 	if actual > reserved {
 		actual = reserved
 	}
-	diff := reserved - actual
+
+	// Claim reserved row first so duplicate settle calls cannot refund twice.
+	tag, err := tx.Exec(ctx, `
+		UPDATE ai_usage
+		SET status = 'settled',
+		    settled_credits = $1,
+		    prompt_tokens = $2,
+		    completion_tokens = $3
+		WHERE id = $4 AND user_id = $5 AND status = 'reserved'
+	`, actual, promptTokens, completionTokens, usageID, userID)
+	if err != nil {
+		return 0, err
+	}
 
 	var bal int64
+	if tag.RowsAffected() == 0 {
+		if err := tx.QueryRow(ctx, `SELECT balance FROM users WHERE id = $1`, userID).Scan(&bal); err != nil {
+			return 0, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return 0, err
+		}
+		return bal, nil
+	}
+
+	diff := reserved - actual
 	if diff > 0 {
 		if err := tx.QueryRow(ctx, `
 			UPDATE users SET balance = balance + $1 WHERE id = $2 RETURNING balance
@@ -577,17 +600,6 @@ func (s *Store) SettleAIUsage(ctx context.Context, usageID, refundLedgerID, user
 		}
 	}
 
-	if _, err := tx.Exec(ctx, `
-		UPDATE ai_usage
-		SET status = 'settled',
-		    settled_credits = $1,
-		    prompt_tokens = $2,
-		    completion_tokens = $3
-		WHERE id = $4 AND user_id = $5
-	`, actual, promptTokens, completionTokens, usageID, userID); err != nil {
-		return 0, err
-	}
-
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
@@ -602,7 +614,25 @@ func (s *Store) RefundAIUsage(ctx context.Context, usageID, refundLedgerID, user
 	}
 	defer tx.Rollback(ctx)
 
+	// Claim reserved row first so duplicate refund calls cannot credit balance twice.
+	tag, err := tx.Exec(ctx, `
+		UPDATE ai_usage SET status = 'refunded', settled_credits = 0 WHERE id = $1 AND user_id = $2 AND status = 'reserved'
+	`, usageID, userID)
+	if err != nil {
+		return 0, err
+	}
+
 	var newBalance int64
+	if tag.RowsAffected() == 0 {
+		if err := tx.QueryRow(ctx, `SELECT balance FROM users WHERE id = $1`, userID).Scan(&newBalance); err != nil {
+			return 0, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return 0, err
+		}
+		return newBalance, nil
+	}
+
 	if err := tx.QueryRow(ctx, `
 		UPDATE users SET balance = balance + $1 WHERE id = $2 RETURNING balance
 	`, reserved, userID).Scan(&newBalance); err != nil {
@@ -615,12 +645,6 @@ func (s *Store) RefundAIUsage(ctx context.Context, usageID, refundLedgerID, user
 		`, reserved, apiKeyID, userID); err != nil {
 			return 0, err
 		}
-	}
-
-	if _, err := tx.Exec(ctx, `
-		UPDATE ai_usage SET status = 'refunded', settled_credits = 0 WHERE id = $1 AND user_id = $2
-	`, usageID, userID); err != nil {
-		return 0, err
 	}
 
 	if _, err := tx.Exec(ctx, `

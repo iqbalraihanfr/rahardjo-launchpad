@@ -989,9 +989,9 @@
     const modelName = cfg.aiModel || 'gpt-4o-mini';
     $('aiActiveBadge').textContent = `Model: ${modelName}`;
     $('aiModelSubtitle').textContent = cfg.liveAIUpstream
-      ? `Upstream aktif: ${cfg.aiUpstreamName || 'openai-compatible'}${cfg.aiReasoningEffort ? ` (reasoning: ${cfg.aiReasoningEffort})` : ''}.`
-      : 'Menggunakan upstream mock Rp0 deterministik (belum ada key AI eksternal).';
-    $('btnSendAI').textContent = `Kirim prompt (${cfg.aiRequestCost} kredit)`;
+      ? `Reserve maks ${cfg.aiRequestCost} kredit · tagih sesuai token via ${cfg.aiUpstreamName || 'openai-compatible'}, sisa otomatis refund ke ledger.`
+      : `Reserve maks ${cfg.aiRequestCost} kredit · tagih sesuai token (mock Rp0 lokal), sisa otomatis refund ke ledger.`;
+    $('btnSendAI').textContent = `Kirim prompt (maks ${cfg.aiRequestCost} kredit)`;
     $('btnTestRefund').hidden = !cfg.allowSandboxSimulator;
 
     $('keysTableContainer').replaceChildren(buildKeysTable(d.apiKeys || []));
@@ -1092,11 +1092,17 @@
       $('aiOutput').textContent = state.lastAIReplyText || '(respons kosong)';
       $('btnCopyAIReply').hidden = !state.lastAIReplyText;
       const u = res.usage || {};
+      const modelLabel = res.failover && res.requestedModel
+        ? `model ${res.model} (failover dari ${res.requestedModel})`
+        : `model ${res.model}`;
+      const billingLabel = typeof res.reserved === 'number'
+        ? `reserve ${res.reserved} -> tagih ${res.charged} kredit${res.refundedCredits > 0 ? ` (refund +${res.refundedCredits})` : ''}`
+        : `-${res.charged} kredit`;
       setAIReceipt([
-        `model ${res.model}`,
+        modelLabel,
         `upstream ${res.upstream}`,
         `${u.prompt_tokens || 0}/${u.completion_tokens || 0} token`,
-        `-${res.charged} kredit`,
+        billingLabel,
         `saldo ${formatCredits(res.balance)}`,
       ]);
       await loadDashboard();
