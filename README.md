@@ -6,13 +6,25 @@ Rahardjo Launchpad is a mini cloud platform with account management, QRIS sandbo
 
 [Open the live demo](https://launchpad.rahardjo.dev) · [Coolify deployment guide](docs/DEPLOY_COOLIFY.md) · [Verification evidence](docs/VERIFICATION.md)
 
-**60-second reviewer flow after the starter-credit rollout**
+**60-second reviewer flow**
 
 1. Create an account and check the 50 starter credits in the overview.
 2. Deploy a **Heartbeat Worker**, open its logs, and stop it when finished. Remote Docker requires the isolated runner to be online.
 3. Open **AI & API Key** and send a prompt from the AI Playground. For SDK testing, create an API key and call `POST /v1/chat/completions`.
 
-Demo screenshots and walkthrough video will appear here when available.
+![Launchpad overview with 50 starter credits](docs/img/overview.png)
+
+The overview shows the new account’s 50 starter credits and service status.
+
+![Running Heartbeat Worker and pod security checks](docs/img/pods-security.png)
+
+The Pods view shows the running Heartbeat Worker and its five security checks.
+
+![AI Playground response with a metered receipt](docs/img/ai-receipt.png)
+
+The AI Playground receipt shows the model, token counts, credit charge, and remaining balance.
+
+A walkthrough video will be added.
 
 ## Architecture
 
