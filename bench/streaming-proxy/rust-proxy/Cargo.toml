@@ -1,0 +1,14 @@
+[package]
+name = "rust-proxy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+subtle = "2"
+
+[profile.release]
+strip = true
