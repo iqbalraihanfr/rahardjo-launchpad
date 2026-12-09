@@ -87,7 +87,7 @@
     });
   };
 
-  const changeTheme = (mode, origin, markToggled = false) => {
+  const changeTheme = (mode, origin, markToggled = false, sourceBtn = null) => {
     currentAppearance = mode;
     const nextDark = isDarkMode(mode);
     const wasDark = document.documentElement.getAttribute('data-theme') === 'dark';
@@ -106,6 +106,11 @@
     ) {
       apply();
       return;
+    }
+
+    document.querySelectorAll('[data-vt-origin]').forEach((el) => el.removeAttribute('data-vt-origin'));
+    if (sourceBtn && sourceBtn.isConnected) {
+      sourceBtn.setAttribute('data-vt-origin', 'true');
     }
 
     const transition = document.startViewTransition(apply);
@@ -130,6 +135,14 @@
         );
       })
       .catch(() => {});
+
+    if (transition.finished && typeof transition.finished.finally === 'function') {
+      transition.finished.finally(() => {
+        if (sourceBtn) sourceBtn.removeAttribute('data-vt-origin');
+      });
+    } else if (sourceBtn) {
+      setTimeout(() => sourceBtn.removeAttribute('data-vt-origin'), 600);
+    }
   };
 
   const resolveClickOrigin = (btn, event) => {
@@ -177,7 +190,22 @@
       const next = resolved === 'dark' ? 'light' : 'dark';
       const origin = resolveClickOrigin(btn, e);
       persistAppearance(next);
-      changeTheme(next, origin, true);
+      changeTheme(next, origin, true, btn);
+    });
+  };
+
+  const bindSystemButton = (btn) => {
+    if (!btn || btn.dataset.themeSystemBound === 'true') return;
+    btn.dataset.themeSystemBound = 'true';
+
+    btn.addEventListener('pointerdown', (e) => {
+      pointerOrigins.set(btn, { clientX: e.clientX, clientY: e.clientY });
+    });
+
+    btn.addEventListener('click', (e) => {
+      const origin = resolveClickOrigin(btn, e);
+      persistAppearance('system');
+      changeTheme('system', origin, true, null);
     });
   };
 
@@ -203,6 +231,7 @@
     }
 
     document.querySelectorAll('[data-theme-toggle]').forEach(bindToggleButton);
+    document.querySelectorAll('[data-theme-system]').forEach(bindSystemButton);
     syncToggleButtons(false);
   };
 

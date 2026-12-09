@@ -11,14 +11,18 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/alexedwards/scs/pgxstore"
+	"github.com/alexedwards/scs/v2"
 	"golang.org/x/crypto/bcrypt"
 
 	"rahardjo.dev/launchpad/internal/ai"
+	"rahardjo.dev/launchpad/internal/auth"
 	"rahardjo.dev/launchpad/internal/config"
 	"rahardjo.dev/launchpad/internal/payment"
 	"rahardjo.dev/launchpad/internal/runner"
@@ -41,13 +45,16 @@ func mustDummyBcryptHash() []byte {
 const maxActivePodsPerUser = 3
 
 type Server struct {
-	cfg         config.Config
-	store       *store.Store
-	runner      runner.Runner
-	aiUpstream  ai.Upstream
-	authLimiter *RateLimiter
-	mutLimiter  *RateLimiter
-	now         func() time.Time
+	cfg          config.Config
+	store        *store.Store
+	runner       runner.Runner
+	aiUpstream   ai.Upstream
+	sessions     *scs.SessionManager
+	sessionStore *pgxstore.PostgresStore
+	supabaseAuth *auth.SupabaseClient
+	authLimiter  *RateLimiter
+	mutLimiter   *RateLimiter
+	now          func() time.Time
 }
 
 func New(cfg config.Config, st *store.Store, r runner.Runner, up ai.Upstream) *Server {
@@ -56,15 +63,54 @@ func New(cfg config.Config, st *store.Store, r runner.Runner, up ai.Upstream) *S
 		authLim = NewRateLimiter(20, time.Minute)
 		mutLim = NewRateLimiter(90, time.Minute)
 	}
-	return &Server{
-		cfg:         cfg,
-		store:       st,
-		runner:      r,
-		aiUpstream:  up,
-		authLimiter: authLim,
-		mutLimiter:  mutLim,
-		now:         time.Now,
+	cleanupInterval := 10 * time.Minute
+	if cfg.DisableRateLimit {
+		cleanupInterval = 0
 	}
+	pgStore := pgxstore.NewWithCleanupInterval(st.Pool(), cleanupInterval)
+	sm := scs.New()
+	sm.Store = pgStore
+	sm.Lifetime = 7 * 24 * time.Hour
+	sm.IdleTimeout = 24 * time.Hour
+	sm.HashTokenInStore = true
+	sm.Cookie.Name = cfg.CookieName()
+	sm.Cookie.Path = "/"
+	sm.Cookie.HttpOnly = true
+	sm.Cookie.SameSite = http.SameSiteLaxMode
+	sm.Cookie.Secure = cfg.IsHTTPS()
+
+	var sb *auth.SupabaseClient
+	if cfg.HasSupabaseAuth() {
+		sb = &auth.SupabaseClient{
+			BaseURL: cfg.SupabaseURL,
+			AnonKey: cfg.SupabaseAnonKey,
+		}
+	}
+
+	return &Server{
+		cfg:          cfg,
+		store:        st,
+		runner:       r,
+		aiUpstream:   up,
+		sessions:     sm,
+		sessionStore: pgStore,
+		supabaseAuth: sb,
+		authLimiter:  authLim,
+		mutLimiter:   mutLim,
+		now:          time.Now,
+	}
+}
+
+// Close releases background session cleanup goroutines cleanly on shutdown.
+func (s *Server) Close() {
+	if s.sessionStore != nil {
+		s.sessionStore.StopCleanup()
+	}
+}
+
+// SetSupabaseAuthClient injects a custom Supabase client (used in integration tests).
+func (s *Server) SetSupabaseAuthClient(c *auth.SupabaseClient) {
+	s.supabaseAuth = c
 }
 
 func newID(prefix string) string {
@@ -122,8 +168,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /assets/styles.css", s.handleAsset("assets/styles.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /assets/theme.js", s.handleAsset("assets/theme.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /assets/qr.js", s.handleAsset("assets/qr.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/app.js", s.handleAsset("assets/app.js", "application/javascript; charset=utf-8"))
 
+	mux.HandleFunc("GET /api/auth/google/start", s.handleGoogleStart)
+	mux.HandleFunc("GET /api/auth/google/callback", s.handleGoogleCallback)
 	mux.HandleFunc("POST /api/register", s.handleRegister)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
@@ -151,6 +200,7 @@ func (s *Server) Handler() http.Handler {
 		writeError(w, http.StatusNotFound, "Not found")
 	})
 
+	sessionHandler := s.sessions.LoadAndSave(mux)
 	allowedHosts := s.cfg.AllowedHosts()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -181,7 +231,7 @@ func (s *Server) Handler() http.Handler {
 
 		ip := clientIP(r)
 		now := s.now()
-		if r.URL.Path == "/api/register" || r.URL.Path == "/api/login" {
+		if r.URL.Path == "/api/register" || r.URL.Path == "/api/login" || r.URL.Path == "/api/auth/google/start" || r.URL.Path == "/api/auth/google/callback" {
 			if !s.authLimiter.Allow(ip, now) {
 				writeError(w, http.StatusTooManyRequests, "Too many auth attempts; retry shortly")
 				return
@@ -193,7 +243,7 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 
-		mux.ServeHTTP(w, r)
+		sessionHandler.ServeHTTP(w, r)
 	})
 }
 
@@ -228,6 +278,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"appEnv":         s.cfg.AppEnv,
 		"sumoPodSandbox": s.cfg.HasSumoPodSandbox(),
 		"liveAIUpstream": s.cfg.HasLiveAIUpstream(),
+		"googleAuth":     s.supabaseAuth != nil,
 		"aiModel":        s.cfg.AIUpstreamModel,
 	})
 }
@@ -252,46 +303,117 @@ func (s *Server) handleAsset(name, contentType string) http.HandlerFunc {
 	}
 }
 
-func (s *Server) setSessionCookie(w http.ResponseWriter, rawToken string, maxAge int) {
-	sameSite := http.SameSiteStrictMode
+func (s *Server) pkceCookieName() string {
 	if s.cfg.IsHTTPS() {
-		sameSite = http.SameSiteLaxMode
+		return "__Host-lp_pkce"
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     s.cfg.CookieName(),
-		Value:    rawToken,
-		Path:     "/",
-		MaxAge:   maxAge,
-		HttpOnly: true,
-		Secure:   s.cfg.IsHTTPS(),
-		SameSite: sameSite,
-	})
+	return "lp_pkce"
 }
 
-func (s *Server) issueSession(ctx context.Context, w http.ResponseWriter, r *http.Request, userID string) error {
-	if old, err := r.Cookie(s.cfg.CookieName()); err == nil && old.Value != "" {
-		_ = s.store.DeleteSession(ctx, sha256Hex(old.Value))
-	}
-	rawToken := randomHex(32)
-	if err := s.store.CreateSession(ctx, sha256Hex(rawToken), userID, s.now().Add(24*time.Hour)); err != nil {
+func (s *Server) issueSession(ctx context.Context, _ http.ResponseWriter, _ *http.Request, userID string) error {
+	if err := s.sessions.RenewToken(ctx); err != nil {
 		return err
 	}
-	s.setSessionCookie(w, rawToken, 86400)
+	s.sessions.Put(ctx, "user_id", userID)
 	return nil
 }
 
 func (s *Server) requireSessionUser(w http.ResponseWriter, r *http.Request) (store.User, bool) {
-	c, err := r.Cookie(s.cfg.CookieName())
-	if err != nil || strings.TrimSpace(c.Value) == "" {
+	userID := strings.TrimSpace(s.sessions.GetString(r.Context(), "user_id"))
+	if userID == "" {
 		writeError(w, http.StatusUnauthorized, "Authentication required")
 		return store.User{}, false
 	}
-	u, err := s.store.GetUserBySessionTokenHash(r.Context(), sha256Hex(c.Value))
+	u, err := s.store.GetUserByID(r.Context(), userID)
 	if err != nil {
+		_ = s.sessions.Destroy(r.Context())
 		writeError(w, http.StatusUnauthorized, "Session expired or invalid")
 		return store.User{}, false
 	}
 	return u, true
+}
+
+func (s *Server) handleGoogleStart(w http.ResponseWriter, r *http.Request) {
+	if s.supabaseAuth == nil {
+		writeError(w, http.StatusNotFound, "Google OAuth is not configured")
+		return
+	}
+	verifier, challenge, err := auth.GeneratePKCE()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to initialize PKCE session")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.pkceCookieName(),
+		Value:    verifier,
+		Path:     "/",
+		MaxAge:   600,
+		HttpOnly: true,
+		Secure:   s.cfg.IsHTTPS(),
+		SameSite: http.SameSiteLaxMode,
+	})
+	redirectTo := strings.TrimRight(s.cfg.AppOrigin, "/") + "/api/auth/google/callback"
+	http.Redirect(w, r, s.supabaseAuth.GoogleAuthorizeURL(redirectTo, challenge), http.StatusFound)
+}
+
+func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
+	pkceCookie, cookieErr := r.Cookie(s.pkceCookieName())
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.pkceCookieName(),
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   s.cfg.IsHTTPS(),
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	redirectErr := func(msg string) {
+		http.Redirect(w, r, "/?authError="+url.QueryEscape(msg), http.StatusSeeOther)
+	}
+
+	if s.supabaseAuth == nil {
+		redirectErr("Login Google belum diaktifkan pada server.")
+		return
+	}
+	if errParam := strings.TrimSpace(r.URL.Query().Get("error")); errParam != "" {
+		redirectErr("Login Google dibatalkan atau ditolak oleh penyedia.")
+		return
+	}
+	code := strings.TrimSpace(r.URL.Query().Get("code"))
+	if code == "" || cookieErr != nil || strings.TrimSpace(pkceCookie.Value) == "" {
+		redirectErr("Sesi PKCE login Google kedaluwarsa atau tidak valid.")
+		return
+	}
+
+	ident, err := s.supabaseAuth.ExchangePKCE(r.Context(), code, strings.TrimSpace(pkceCookie.Value))
+	if err != nil {
+		log.Printf("google pkce exchange failed: %v", err)
+		redirectErr("Verifikasi identitas Google gagal. Pastikan akun atau konfigurasi Supabase aktif.")
+		return
+	}
+
+	u, _, err := s.store.UpsertOAuthUser(
+		r.Context(),
+		ident.Provider,
+		ident.Subject,
+		ident.Email,
+		ident.PreferredName,
+		newID("usr"),
+		newID("oid"),
+		func() string { return randomHex(2) },
+	)
+	if err != nil {
+		log.Printf("oauth user upsert failed: %v", err)
+		redirectErr("Gagal menyimpan akun ke PostgreSQL.")
+		return
+	}
+	if err := s.issueSession(r.Context(), w, r, u.ID); err != nil {
+		log.Printf("oauth session issue failed: %v", err)
+		redirectErr("Gagal memulai sesi konsol.")
+		return
+	}
+	http.Redirect(w, r, "/#/overview", http.StatusSeeOther)
 }
 
 func (s *Server) requireAPIKeyUser(w http.ResponseWriter, r *http.Request) (store.User, store.APIKey, bool) {
@@ -400,10 +522,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(s.cfg.CookieName()); err == nil && c.Value != "" {
-		_ = s.store.DeleteSession(r.Context(), sha256Hex(c.Value))
-	}
-	s.setSessionCookie(w, "", -1)
+	_ = s.sessions.Destroy(r.Context())
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -613,11 +732,18 @@ func (s *Server) handleSumoPodWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, _ := payload["data"].(map[string]any)
-	eventType := pickStr(payload, "event", "type", "status")
+	eventType := pickStr(payload, "event_type", "event", "type", "status")
 	if eventType == "" && data != nil {
-		eventType = pickStr(data, "event", "type", "status")
+		eventType = pickStr(data, "event_type", "event", "type", "status")
 	}
-	if eventType != "" && eventType != "payment.completed" && eventType != "completed" && eventType != "paid" {
+	normalizedEvent := strings.ToLower(strings.TrimSpace(eventType))
+	if normalizedEvent != "" &&
+		normalizedEvent != "payment.completed" &&
+		normalizedEvent != "payment.paid" &&
+		normalizedEvent != "completed" &&
+		normalizedEvent != "paid" &&
+		normalizedEvent != "settled" &&
+		normalizedEvent != "success" {
 		writeJSON(w, http.StatusOK, map[string]any{"ignored": true, "event": eventType})
 		return
 	}

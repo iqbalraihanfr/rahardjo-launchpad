@@ -2,12 +2,17 @@ package server_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -15,9 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"rahardjo.dev/launchpad/internal/ai"
+	"rahardjo.dev/launchpad/internal/auth"
 	"rahardjo.dev/launchpad/internal/config"
 	"rahardjo.dev/launchpad/internal/payment"
 	"rahardjo.dev/launchpad/internal/runner"
@@ -75,6 +82,7 @@ func setupTestEnv(t *testing.T, up ai.Upstream, mutators ...func(*config.Config)
 	}
 
 	srv := server.New(cfg, st, runner.NewSimulated(), up)
+	t.Cleanup(srv.Close)
 	return st, cfg, srv.Handler(), pool
 }
 
@@ -722,5 +730,248 @@ func TestThemeAssetServedWithStrictCSP(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "startViewTransition") {
 		t.Fatalf("expected View Transition logic inside theme.js asset")
+	}
+}
+
+func TestQRAssetServedWithStrictCSP(t *testing.T) {
+	_, _, h, _ := setupTestEnv(t, nil)
+
+	rec := doReq(h, http.MethodGet, "http://127.0.0.1:8080/assets/qr.js", "", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /assets/qr.js, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/javascript") {
+		t.Fatalf("unexpected content type for qr.js: %q", ct)
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-inline") {
+		t.Fatalf("expected strict CSP without unsafe-inline, got %q", csp)
+	}
+	if !strings.Contains(rec.Body.String(), "LaunchpadQR") {
+		t.Fatalf("expected LaunchpadQR inside qr.js asset")
+	}
+}
+
+func TestSCSSessionRotationAndLogout(t *testing.T) {
+	_, _, h, _ := setupTestEnv(t, nil)
+
+	reg := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/register", `{"username":"scsuser","password":"strongpassword1"}`, nil, nil)
+	decodeMap(t, reg, http.StatusCreated)
+	oldCookies := reg.Result().Cookies()
+	if len(oldCookies) == 0 {
+		t.Fatalf("expected scs session cookie after register")
+	}
+
+	login := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/login", `{"username":"scsuser","password":"strongpassword1"}`, oldCookies, nil)
+	decodeMap(t, login, http.StatusOK)
+	newCookies := login.Result().Cookies()
+	if len(newCookies) == 0 || newCookies[0].Value == oldCookies[0].Value {
+		t.Fatalf("expected SCS session token rotation on login: old=%v new=%v", oldCookies, newCookies)
+	}
+
+	// Old session token must be invalidated by RenewToken.
+	staleDash := doReq(h, http.MethodGet, "http://127.0.0.1:8080/api/dashboard", "", oldCookies, nil)
+	if staleDash.Code != http.StatusUnauthorized {
+		t.Fatalf("expected old session token to return 401 after rotation, got %d", staleDash.Code)
+	}
+
+	// New token accesses dashboard, then logout destroys it.
+	decodeMap(t, doReq(h, http.MethodGet, "http://127.0.0.1:8080/api/dashboard", "", newCookies, nil), http.StatusOK)
+	decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/logout", `{}`, newCookies, nil), http.StatusOK)
+
+	afterLogout := doReq(h, http.MethodGet, "http://127.0.0.1:8080/api/dashboard", "", newCookies, nil)
+	if afterLogout.Code != http.StatusUnauthorized {
+		t.Fatalf("expected destroyed session to return 401 after logout, got %d", afterLogout.Code)
+	}
+}
+
+func TestSumoPodWebhookEventTypesCaseInsensitiveAndTestIgnored(t *testing.T) {
+	st, cfg, h, _ := setupTestEnv(t, nil)
+
+	reg := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/register", `{"username":"spwhuser","password":"strongpassword1"}`, nil, nil)
+	userID := decodeMap(t, reg, http.StatusCreated)["user"].(map[string]any)["id"].(string)
+
+	_, err := st.CreatePayment(context.Background(), store.Payment{
+		ID:      "pay_sp_1",
+		UserID:  userID,
+		Provider: "sumopod",
+		OrderID: "ORD-SPWH-1",
+		Amount:  10000,
+		Status:  "pending",
+	})
+	if err != nil {
+		t.Fatalf("create payment: %v", err)
+	}
+
+	signSvix := func(id string, body string) map[string]string {
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		sig, err := payment.SignSvixSignature(cfg.SumoPodPayWebhookSecret, id, ts, []byte(body))
+		if err != nil {
+			t.Fatalf("sign svix: %v", err)
+		}
+		return map[string]string{
+			"svix-id":        id,
+			"svix-timestamp": ts,
+			"svix-signature": sig,
+		}
+	}
+
+	// SumoPod Settings "Save & Test" sends payment.test without order_id -> must return 200 ignored.
+	testPayload := `{"event_type":"payment.test","data":{"message":"ok"}}`
+	recTest := doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/webhooks/sumopod", testPayload, nil, signSvix("msg_test_01", testPayload))
+	mTest := decodeMap(t, recTest, http.StatusOK)
+	if mTest["ignored"] != true || mTest["event"] != "payment.test" {
+		t.Fatalf("expected payment.test to be ignored cleanly, got %+v", mTest)
+	}
+
+	// Case-insensitive event_type settles once and deduplicates replay.
+	compPayload := `{"event_type":"PAYMENT.COMPLETED","data":{"payment_id":"sp_tx_1","order_id":"ORD-SPWH-1","amount":10000,"status":"COMPLETED"}}`
+	m1 := decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/webhooks/sumopod", compPayload, nil, signSvix("msg_comp_01", compPayload)), http.StatusOK)
+	if m1["applied"] != true || int64(m1["balance"].(float64)) != 10000 {
+		t.Fatalf("expected PAYMENT.COMPLETED to credit 10000 once, got %+v", m1)
+	}
+	m2 := decodeMap(t, doReq(h, http.MethodPost, "http://127.0.0.1:8080/api/webhooks/sumopod", compPayload, nil, signSvix("msg_comp_01", compPayload)), http.StatusOK)
+	if m2["applied"] != false || int64(m2["balance"].(float64)) != 10000 {
+		t.Fatalf("expected duplicate Svix delivery to be ignored, got %+v", m2)
+	}
+}
+
+func TestSupabaseGoogleOAuthPKCEFlow(t *testing.T) {
+	st, cfg, h, pool := setupTestEnv(t, nil)
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ECDSA key: %v", err)
+	}
+	const kid = "srv-oauth-kid"
+	var sbURL string
+	sb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/v1/.well-known/jwks.json":
+			xBytes := priv.PublicKey.X.FillBytes(make([]byte, 32))
+			yBytes := priv.PublicKey.Y.FillBytes(make([]byte, 32))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"keys": []map[string]any{{
+					"kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": kid,
+					"x": base64.RawURLEncoding.EncodeToString(xBytes),
+					"y": base64.RawURLEncoding.EncodeToString(yBytes),
+				}},
+			})
+		case "/auth/v1/token":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["auth_code"] != "google-code-ok" {
+				http.Error(w, "invalid code", http.StatusBadRequest)
+				return
+			}
+			now := time.Now()
+			claims := jwt.MapClaims{
+				"iss":   sbURL + "/auth/v1",
+				"sub":   "google-sub-uuid-777",
+				"email": "Iqbal.SumoPod@Example.com",
+				"exp":   now.Add(5 * time.Minute).Unix(),
+				"iat":   now.Unix(),
+				"user_metadata": map[string]any{
+					"full_name": "Iqbal SumoPod",
+				},
+			}
+			tok := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+			tok.Header["kid"] = kid
+			signed, _ := tok.SignedString(priv)
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": signed})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer sb.Close()
+	sbURL = sb.URL
+
+	// Build a server wired with the test Supabase server.
+	_ = h
+	cfg.SupabaseURL = sb.URL
+	cfg.SupabaseAnonKey = "sb_publishable_test"
+	oauthSrv := server.New(cfg, st, runner.NewSimulated(), &ai.MockUpstream{AllowSimulatedFailure: true})
+	t.Cleanup(oauthSrv.Close)
+	oauthSrv.SetSupabaseAuthClient(&auth.SupabaseClient{
+		BaseURL: sb.URL,
+		AnonKey: "sb_publishable_test",
+		Client:  sb.Client(),
+	})
+	oh := oauthSrv.Handler()
+
+	// /healthz exposes googleAuth: true
+	health := decodeMap(t, doReq(oh, http.MethodGet, "http://127.0.0.1:8080/healthz", "", nil, nil), http.StatusOK)
+	if health["googleAuth"] != true {
+		t.Fatalf("expected googleAuth=true in /healthz, got %+v", health)
+	}
+
+	// Start PKCE flow
+	startRec := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/start", "", nil, nil)
+	if startRec.Code != http.StatusFound {
+		t.Fatalf("expected 302 from /api/auth/google/start, got %d", startRec.Code)
+	}
+	loc, err := url.Parse(startRec.Header().Get("Location"))
+	if err != nil || loc.Query().Get("provider") != "google" || loc.Query().Get("code_challenge_method") != "s256" {
+		t.Fatalf("unexpected OAuth start redirect: %q", startRec.Header().Get("Location"))
+	}
+	var pkceCookie *http.Cookie
+	for _, c := range startRec.Result().Cookies() {
+		if c.Name == "lp_pkce" {
+			pkceCookie = c
+		}
+	}
+	if pkceCookie == nil || pkceCookie.Value == "" {
+		t.Fatalf("expected lp_pkce verifier cookie on OAuth start")
+	}
+	sum := sha256.Sum256([]byte(pkceCookie.Value))
+	if loc.Query().Get("code_challenge") != base64.RawURLEncoding.EncodeToString(sum[:]) {
+		t.Fatalf("PKCE challenge in redirect URL does not match verifier cookie")
+	}
+
+	// Missing PKCE cookie fails closed with authError redirect
+	badCB := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/callback?code=google-code-ok", "", nil, nil)
+	if badCB.Code != http.StatusSeeOther || !strings.Contains(badCB.Header().Get("Location"), "authError=") {
+		t.Fatalf("expected failed callback redirect without PKCE cookie, got code=%d loc=%q", badCB.Code, badCB.Header().Get("Location"))
+	}
+
+	// Valid callback creates user, issues SCS session cookie, and redirects to /#/overview
+	cb1 := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/callback?code=google-code-ok", "", []*http.Cookie{pkceCookie}, nil)
+	if cb1.Code != http.StatusSeeOther || cb1.Header().Get("Location") != "/#/overview" {
+		t.Fatalf("expected 303 to /#/overview, got %d loc=%q", cb1.Code, cb1.Header().Get("Location"))
+	}
+	var sessCookies []*http.Cookie
+	for _, c := range cb1.Result().Cookies() {
+		if c.Name == cfg.CookieName() && c.Value != "" {
+			sessCookies = append(sessCookies, c)
+		}
+	}
+	if len(sessCookies) == 0 {
+		t.Fatalf("expected session cookie after Google callback")
+	}
+	dash1 := decodeMap(t, doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/dashboard", "", sessCookies, nil), http.StatusOK)
+	u1 := dash1["user"].(map[string]any)
+	firstUserID := u1["id"].(string)
+	if u1["username"] != "iqbal-sumopod" || u1["authProvider"] != "supabase_google" {
+		t.Fatalf("unexpected OAuth user: %+v", u1)
+	}
+
+	// Second Google login with same subject reuses the same account without duplicating identities.
+	start2 := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/start", "", nil, nil)
+	var pkce2 []*http.Cookie
+	for _, c := range start2.Result().Cookies() {
+		if c.Name == "lp_pkce" {
+			pkce2 = append(pkce2, c)
+		}
+	}
+	cb2 := doReq(oh, http.MethodGet, "http://127.0.0.1:8080/api/auth/google/callback?code=google-code-ok", "", pkce2, nil)
+	if cb2.Code != http.StatusSeeOther || cb2.Header().Get("Location") != "/#/overview" {
+		t.Fatalf("expected second OAuth login to succeed, got %d loc=%q", cb2.Code, cb2.Header().Get("Location"))
+	}
+	var count int
+	if err := pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM user_identities WHERE provider_sub = 'google-sub-uuid-777'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected exactly 1 identity row for user, got count=%d err=%v", count, err)
+	}
+	var usersCount int
+	if err := pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM users WHERE id = $1`, firstUserID).Scan(&usersCount); err != nil || usersCount != 1 {
+		t.Fatalf("expected existing user reuse, got count=%d err=%v", usersCount, err)
 	}
 }

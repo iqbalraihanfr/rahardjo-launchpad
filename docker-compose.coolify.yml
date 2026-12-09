@@ -48,6 +48,8 @@ services:
       AI_REASONING_EFFORT: "${AI_REASONING_EFFORT:-}"
       POD_DEPLOY_COST: "${POD_DEPLOY_COST:-10}"
       AI_REQUEST_COST: "${AI_REQUEST_COST:-8}"
+      SUPABASE_URL: "${SUPABASE_URL:-}"
+      SUPABASE_ANON_KEY: "${SUPABASE_ANON_KEY:-}"
 
 volumes:
   launchpad_pgdata:

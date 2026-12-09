@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,6 +30,8 @@ type User struct {
 	ID           string    `json:"id"`
 	Username     string    `json:"username"`
 	PasswordHash string    `json:"-"`
+	Email        string    `json:"email,omitempty"`
+	AuthProvider string    `json:"authProvider,omitempty"`
 	Balance      int64     `json:"balance"`
 	CreatedAt    time.Time `json:"createdAt"`
 }
@@ -109,6 +112,10 @@ func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
+func (s *Store) Pool() *pgxpool.Pool {
+	return s.pool
+}
+
 func (s *Store) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
@@ -120,7 +127,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 // ResetForTest truncates all tables cleanly between integration tests.
 func (s *Store) ResetForTest(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `TRUNCATE TABLE ai_usage, deployments, ledger_entries, payments, api_keys, sessions, users CASCADE`)
+	_, err := s.pool.Exec(ctx, `TRUNCATE TABLE ai_usage, deployments, ledger_entries, payments, api_keys, user_identities, sessions, users CASCADE`)
 	return err
 }
 
@@ -143,10 +150,10 @@ func marshalMeta(v any) []byte {
 func (s *Store) CreateUser(ctx context.Context, id, username, passwordHash string) (User, error) {
 	var u User
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO users (id, username, password_hash)
-		VALUES ($1, $2, $3)
-		RETURNING id, username, password_hash, balance, created_at
-	`, id, username, passwordHash).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Balance, &u.CreatedAt)
+		INSERT INTO users (id, username, password_hash, email, auth_provider)
+		VALUES ($1, $2, $3, '', 'local')
+		RETURNING id, username, password_hash, email, auth_provider, balance, created_at
+	`, id, username, passwordHash).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Email, &u.AuthProvider, &u.Balance, &u.CreatedAt)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return User{}, ErrConflict
@@ -159,9 +166,9 @@ func (s *Store) CreateUser(ctx context.Context, id, username, passwordHash strin
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, error) {
 	var u User
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, username, password_hash, balance, created_at
+		SELECT id, username, password_hash, email, auth_provider, balance, created_at
 		FROM users WHERE username = $1
-	`, username).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Balance, &u.CreatedAt)
+	`, username).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Email, &u.AuthProvider, &u.Balance, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -171,40 +178,150 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, e
 func (s *Store) GetUserByID(ctx context.Context, userID string) (User, error) {
 	var u User
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, username, password_hash, balance, created_at
+		SELECT id, username, password_hash, email, auth_provider, balance, created_at
 		FROM users WHERE id = $1
-	`, userID).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Balance, &u.CreatedAt)
+	`, userID).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Email, &u.AuthProvider, &u.Balance, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
 	return u, err
 }
 
-func (s *Store) CreateSession(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO sessions (token_hash, user_id, expires_at)
-		VALUES ($1, $2, $3)
-	`, tokenHash, userID, expiresAt)
-	return err
-}
-
-func (s *Store) GetUserBySessionTokenHash(ctx context.Context, tokenHash string) (User, error) {
-	var u User
-	err := s.pool.QueryRow(ctx, `
-		SELECT u.id, u.username, u.password_hash, u.balance, u.created_at
-		FROM sessions s
-		JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.expires_at > NOW()
-	`, tokenHash).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Balance, &u.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return User{}, ErrNotFound
+// UpsertOAuthUser atomically finds or registers an OAuth account keyed by (provider, providerSub).
+func (s *Store) UpsertOAuthUser(
+	ctx context.Context,
+	provider, providerSub, email, preferredName, newUserID, newIdentityID string,
+	suffixGen func() string,
+) (User, bool, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return User{}, false, err
 	}
-	return u, err
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var existing User
+	err = tx.QueryRow(ctx, `
+		SELECT u.id, u.username, u.password_hash, u.email, u.auth_provider, u.balance, u.created_at
+		FROM user_identities ui
+		JOIN users u ON u.id = ui.user_id
+		WHERE ui.provider = $1 AND ui.provider_sub = $2
+	`, provider, providerSub).Scan(
+		&existing.ID, &existing.Username, &existing.PasswordHash,
+		&existing.Email, &existing.AuthProvider, &existing.Balance, &existing.CreatedAt,
+	)
+	if err == nil {
+		if email != "" && existing.Email != email {
+			_, _ = tx.Exec(ctx, `UPDATE users SET email = $1 WHERE id = $2`, email, existing.ID)
+			_, _ = tx.Exec(ctx, `UPDATE user_identities SET email = $1 WHERE provider = $2 AND provider_sub = $3`, email, provider, providerSub)
+			existing.Email = email
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return User{}, false, err
+		}
+		return existing, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return User{}, false, err
+	}
+
+	baseSlug := sanitizeOAuthSlug(preferredName, email, suffixGen)
+	var created User
+	var inserted bool
+	for attempt := 0; attempt < 8; attempt++ {
+		candidate := baseSlug
+		if attempt > 0 {
+			sfx := suffixGen()
+			if len(sfx) > 4 {
+				sfx = sfx[:4]
+			}
+			maxBase := 24 - 1 - len(sfx)
+			if maxBase < 1 {
+				maxBase = 1
+			}
+			prefix := baseSlug
+			if len(prefix) > maxBase {
+				prefix = strings.TrimRight(prefix[:maxBase], "-")
+			}
+			if prefix == "" {
+				prefix = "usr"
+			}
+			candidate = prefix + "-" + sfx
+		}
+		err = tx.QueryRow(ctx, `
+			INSERT INTO users (id, username, password_hash, email, auth_provider)
+			VALUES ($1, $2, '!oauth-only!', $3, $4)
+			ON CONFLICT (username) DO NOTHING
+			RETURNING id, username, password_hash, email, auth_provider, balance, created_at
+		`, newUserID, candidate, email, provider).Scan(
+			&created.ID, &created.Username, &created.PasswordHash,
+			&created.Email, &created.AuthProvider, &created.Balance, &created.CreatedAt,
+		)
+		if err == nil {
+			inserted = true
+			break
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return User{}, false, err
+		}
+	}
+	if !inserted {
+		return User{}, false, errors.New("failed to allocate unique oauth username")
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO user_identities (id, user_id, provider, provider_sub, email)
+		VALUES ($1, $2, $3, $4, $5)
+	`, newIdentityID, created.ID, provider, providerSub, email); err != nil {
+		return User{}, false, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, false, err
+	}
+	return created, true, nil
 }
 
-func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, tokenHash)
-	return err
+func sanitizeOAuthSlug(preferred, email string, suffixGen func() string) string {
+	raw := preferred
+	if raw == "" && email != "" {
+		if before, _, ok := strings.Cut(email, "@"); ok {
+			raw = before
+		} else {
+			raw = email
+		}
+	}
+	var b strings.Builder
+	prevDash := true
+	for _, r := range strings.ToLower(raw) {
+		isLower := r >= 'a' && r <= 'z'
+		isDigit := r >= '0' && r <= '9'
+		if isLower || isDigit {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if len(slug) > 24 {
+		slug = strings.Trim(slug[:24], "-")
+	}
+	if len(slug) < 3 {
+		sfx := suffixGen()
+		if len(sfx) > 4 {
+			sfx = sfx[:4]
+		}
+		if slug == "" {
+			slug = "user-" + sfx
+		} else {
+			slug = slug + "-" + sfx
+		}
+	}
+	if len(slug) > 24 {
+		slug = strings.TrimRight(slug[:24], "-")
+	}
+	return slug
 }
 
 func (s *Store) CreateAPIKey(ctx context.Context, key APIKey) (APIKey, error) {
@@ -262,13 +379,13 @@ func (s *Store) AuthenticateAPIKey(ctx context.Context, keyHash string) (User, A
 	var u User
 	var k APIKey
 	err := s.pool.QueryRow(ctx, `
-		SELECT u.id, u.username, u.password_hash, u.balance, u.created_at,
+		SELECT u.id, u.username, u.password_hash, u.email, u.auth_provider, u.balance, u.created_at,
 		       k.id, k.user_id, k.name, k.key_prefix, k.key_hash, k.budget_limit, k.spent, k.revoked_at, k.created_at
 		FROM api_keys k
 		JOIN users u ON u.id = k.user_id
 		WHERE k.key_hash = $1 AND k.revoked_at IS NULL
 	`, keyHash).Scan(
-		&u.ID, &u.Username, &u.PasswordHash, &u.Balance, &u.CreatedAt,
+		&u.ID, &u.Username, &u.PasswordHash, &u.Email, &u.AuthProvider, &u.Balance, &u.CreatedAt,
 		&k.ID, &k.UserID, &k.Name, &k.KeyPrefix, &k.KeyHash, &k.BudgetLimit, &k.Spent, &k.RevokedAt, &k.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {

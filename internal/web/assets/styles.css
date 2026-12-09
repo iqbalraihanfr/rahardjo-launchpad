@@ -1,23 +1,23 @@
-/* Rahardjo Launchpad: Tactile Design System
- * 12-step neutral (Radix Sand), light-first + calibrated dark theme,
+/* Rahardjo Launchpad: Tactile Design System (GenBI-Point Radix Slate parity)
+ * 12-step neutral (Radix Slate), light-first + calibrated dark theme,
  * single-weight UI typography (500), crisp ring+drop elevation, zero neon glow.
  */
 
 :root {
-  --root-ink-1: #fdfdfc;
-  --root-ink-2: #f9f9f8;
-  --root-ink-3: #f1f0ef;
-  --root-ink-4: #e9e8e6;
-  --root-ink-5: #e2e1de;
-  --root-ink-6: #dad9d6;
-  --root-ink-7: #cfceca;
-  --root-ink-8: #bcbbb5;
-  --root-ink-9: #787771;
-  --root-ink-10: #6b6a65;
-  --root-ink-11: #5c5b56;
-  --root-ink-12: #21201c;
-  --ink-a3: #20100010;
-  --ink-a4: #1f150019;
+  --root-ink-1: #fcfcfd;
+  --root-ink-2: #f9f9fb;
+  --root-ink-3: #f0f0f3;
+  --root-ink-4: #e8e8ec;
+  --root-ink-5: #e0e1e6;
+  --root-ink-6: #d9d9e0;
+  --root-ink-7: #cdced6;
+  --root-ink-8: #b9bbc6;
+  --root-ink-9: #8b8d98;
+  --root-ink-10: #80838d;
+  --root-ink-11: #60646c;
+  --root-ink-12: #1c2024;
+  --ink-a3: #0000330f;
+  --ink-a4: #00002d17;
 
   --ink-1: var(--root-ink-1);
   --ink-2: var(--root-ink-2);
@@ -37,6 +37,8 @@
   --panel: var(--surface-top);
   --raised: var(--surface-top);
   --overlay: var(--surface-top);
+  --control: var(--surface-top);
+  --control-hover: var(--root-ink-2);
   --well: var(--ink-3);
   --well-focus: var(--ink-4);
   --line: var(--ink-6);
@@ -44,8 +46,8 @@
   --focus-ring: var(--ink-10);
 
   --primary-bg: var(--ink-12);
-  --primary-fg: #ffffff;
-  --primary-hover: color-mix(in oklab, var(--primary-bg) 88%, #ffffff);
+  --primary-fg: var(--ink-1);
+  --primary-hover: color-mix(in oklab, var(--primary-bg) 93%, var(--primary-fg));
 
   --green-3: #e6f6eb;
   --green-6: #adddc0;
@@ -56,24 +58,25 @@
   --amber-9: #f5a623;
   --amber-11: #8c5400;
   --red-3: #feebec;
-  --red-4: #fdd8da;
-  --red-6: #f3b0b3;
+  --red-4: #ffdbdc;
+  --red-6: #fdbdbe;
   --red-9: #e5484d;
-  --red-10: #d93d42;
-  --red-11: #bd282e;
+  --red-10: #dc3e42;
+  --red-11: #ce2c31;
+  --danger-ink: #a51d24;
   --red-contrast: #ffffff;
   --blue-3: #edf6ff;
   --blue-6: #acd0f9;
   --blue-9: #0090ff;
   --blue-11: #0d5bb5;
 
-  --shadow-ink: 33 32 28;
+  --shadow-ink: 28 32 36;
   --shadow-button: 0 1px 2px 0 rgb(var(--shadow-ink) / .12), 0 0 0 1px rgb(var(--shadow-ink) / .08);
   --shadow-primary: 0 0 0 1px var(--ink-1);
   --shadow-toggle: var(--shadow-button);
   --shadow-card: 0 0 0 1px rgb(var(--shadow-ink) / .07), 0 1px 2px 0 rgb(var(--shadow-ink) / .12), 0 3px 4px -2px rgb(var(--shadow-ink) / .08);
   --shadow-table: 0 1px 2px 0 rgb(var(--shadow-ink) / .12);
-  --shadow-panel: 0 0 0 0.5px var(--ink-a4), 0 1px 2px 0 rgb(var(--shadow-ink) / .02), 0 3px 4px -2px rgb(var(--shadow-ink) / .04);
+  --shadow-panel: 0 0 0 0.5px var(--ink-a4), 0 1px 2px 0 rgb(var(--shadow-ink) / .015), 0 3px 4px -2px rgb(var(--shadow-ink) / .025);
   --shadow-menu: 0 0 0 1px rgb(var(--shadow-ink) / .08), 0 1px 2px 0 rgb(var(--shadow-ink) / .12), 0 4px 8px -4px rgb(var(--shadow-ink) / .16);
   --shadow-popover: var(--shadow-menu);
   --shadow-modal: 0 0 0 1px rgb(var(--shadow-ink) / .07), 0 1px 2px 0 rgb(var(--shadow-ink) / .14), 0 6px 8px -4px rgb(var(--shadow-ink) / .14);
@@ -123,20 +126,20 @@
 }
 
 :root[data-theme="dark"] {
-  --root-ink-1: #111110;
-  --root-ink-2: #191918;
-  --root-ink-3: #222221;
-  --root-ink-4: #2a2a28;
-  --root-ink-5: #31312e;
-  --root-ink-6: #3b3a37;
-  --root-ink-7: #494844;
-  --root-ink-8: #62605b;
-  --root-ink-9: #7d7b74;
-  --root-ink-10: #918f87;
-  --root-ink-11: #b5b3ad;
-  --root-ink-12: #eeeeec;
-  --ink-a3: #f6f6f513;
-  --ink-a4: #fefef31b;
+  --root-ink-1: #111113;
+  --root-ink-2: #18191b;
+  --root-ink-3: #212225;
+  --root-ink-4: #272a2d;
+  --root-ink-5: #2e3135;
+  --root-ink-6: #363a3f;
+  --root-ink-7: #43484e;
+  --root-ink-8: #5a6169;
+  --root-ink-9: #696e77;
+  --root-ink-10: #777b84;
+  --root-ink-11: #b0b4ba;
+  --root-ink-12: #edeef0;
+  --ink-a3: #ddeaf814;
+  --ink-a4: #d3edf81d;
 
   --ink-1: var(--root-ink-1);
   --ink-2: var(--root-ink-2);
@@ -151,11 +154,13 @@
   --ink-11: var(--root-ink-11);
   --ink-12: var(--root-ink-12);
 
-  --surface-top: #191918;
-  --ground: #080807;
+  --surface-top: #18191b;
+  --ground: #09090b;
   --panel: var(--root-ink-1);
   --raised: var(--root-ink-2);
   --overlay: var(--root-ink-2);
+  --control: var(--root-ink-3);
+  --control-hover: var(--root-ink-4);
   --well: var(--root-ink-3);
   --well-focus: var(--root-ink-4);
   --line: var(--root-ink-5);
@@ -163,7 +168,7 @@
 
   --primary-bg: var(--root-ink-12);
   --primary-fg: var(--root-ink-1);
-  --primary-hover: color-mix(in oklab, var(--primary-bg) 90%, var(--primary-fg));
+  --primary-hover: color-mix(in oklab, var(--primary-bg) 93%, var(--primary-fg));
 
   --green-3: #13281d;
   --green-6: #265a3f;
@@ -173,28 +178,29 @@
   --amber-6: #61481a;
   --amber-9: #ffb224;
   --amber-11: #f5b947;
-  --red-3: #301618;
-  --red-4: #3f1d20;
-  --red-6: #692d31;
+  --red-3: #3b1219;
+  --red-4: #500f1c;
+  --red-6: #72232d;
   --red-9: #e5484d;
-  --red-10: #eb5e62;
-  --red-11: #ff8b8b;
+  --red-10: #ec5d5e;
+  --red-11: #ff9592;
+  --danger-ink: #ffb4b1;
   --blue-3: #122438;
   --blue-6: #264d75;
   --blue-9: #0090ff;
   --blue-11: #75b7ff;
 
-  --shadow-button: 0 0 0 0.5px var(--ink-6), 0 1px 2px 0 rgb(0 0 0 / .5);
+  --shadow-button: 0 0 0 0.5px var(--root-ink-6), 0 1px 2px 0 rgb(0 0 0 / .5);
   --shadow-primary: 0 0 0 0.5px var(--primary-bg), 0 1px 2px 0 rgb(0 0 0 / .5);
   --shadow-toggle: var(--shadow-button);
-  --shadow-card: 0 0 0 0.5px var(--ink-6), 0 1px 2px 0 rgb(0 0 0 / .5), 0 3px 4px -2px rgb(0 0 0 / .4);
+  --shadow-card: 0 0 0 0.5px var(--root-ink-6), 0 1px 2px 0 rgb(0 0 0 / .5), 0 3px 4px -2px rgb(0 0 0 / .4);
   --shadow-table: 0 1px 2px 0 rgb(0 0 0 / .5);
   --shadow-panel: 0 0 0 0.5px var(--ink-a3), 0 1px 2px 0 rgb(0 0 0 / .5), 0 3px 4px -2px rgb(0 0 0 / .4);
-  --shadow-menu: 0 0 0 0.5px var(--ink-7), 0 1px 2px 0 rgb(0 0 0 / .5), 0 4px 8px -4px rgb(0 0 0 / .5);
+  --shadow-menu: 0 0 0 0.5px var(--root-ink-7), 0 1px 2px 0 rgb(0 0 0 / .5), 0 4px 8px -4px rgb(0 0 0 / .5);
   --shadow-popover: var(--shadow-menu);
-  --shadow-modal: 0 0 0 0.5px var(--ink-7), 0 1px 2px 0 rgb(0 0 0 / .5), 0 6px 8px -4px rgb(0 0 0 / .5);
+  --shadow-modal: 0 0 0 0.5px var(--root-ink-7), 0 1px 2px 0 rgb(0 0 0 / .5), 0 6px 8px -4px rgb(0 0 0 / .5);
   --shadow-badge: 0 0 0 0.5px color-mix(in srgb, currentColor 34%, #000), 0 1px 2px 0 rgb(0 0 0 / .5);
-  --backdrop: rgb(0 0 0 / .82);
+  --backdrop: rgb(0 0 0 / .9);
 
   color-scheme: dark;
 }
@@ -239,6 +245,8 @@
 
 :root[data-theme="dark"] .surface-raised,
 :root[data-theme="dark"] .surface-overlay {
+  --control: var(--root-ink-4);
+  --control-hover: var(--root-ink-5);
   --shadow-button: 0 0 0 0.5px var(--root-ink-7), 0 1px 2px 0 rgb(0 0 0 / .5);
   --shadow-toggle: var(--shadow-button);
   --well: var(--root-ink-3);
@@ -299,7 +307,7 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 }
 
 .rail :focus-visible,
-.auth-top :focus-visible {
+.auth-shell :focus-visible {
   box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--focus-ring);
 }
 
@@ -362,24 +370,34 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   flex-shrink: 0;
 }
 
-/* Auth Shell */
+/* Auth Shell (GenBI-Point AuthCardLayout parity) */
 .auth-shell {
+  position: relative;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 24px 20px;
-  gap: 16px;
+  padding: 56px 20px 32px;
+  gap: 20px;
 }
 
-.auth-top {
-  width: 100%;
-  max-width: 440px;
-  display: flex;
+.auth-shell > .theme-toggle {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 50;
+}
+
+.auth-brand {
+  display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+  letter-spacing: var(--tracking-label);
+  color: var(--ink-12);
 }
 
 .brand-mark {
@@ -403,13 +421,24 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   box-shadow: var(--shadow-primary);
 }
 
+.auth-brand .brand-glyph {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-container);
+}
+
 .auth-card {
   width: 100%;
-  max-width: 440px;
+  max-width: 400px;
   background: var(--raised);
   border-radius: var(--radius-container);
   box-shadow: var(--shadow-card);
-  padding: 24px;
+  padding: 28px;
+}
+
+.auth-card-head {
+  text-align: center;
+  margin-bottom: 20px;
 }
 
 .auth-card h1 {
@@ -422,18 +451,44 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 }
 
 .auth-sub {
-  margin: 0 0 18px;
+  margin: 0;
   color: var(--ink-11);
+}
+
+.oauth-btn {
+  width: 100%;
+  background: var(--control);
+  color: var(--ink-12);
+  box-shadow: var(--shadow-button);
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+  font-size: var(--text-meta);
+  line-height: var(--leading-meta);
+  color: var(--ink-10);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: var(--hairline);
+  background: var(--line);
 }
 
 .auth-footnote {
   width: 100%;
-  max-width: 440px;
+  max-width: 400px;
   margin: 0;
   padding: 0 4px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  text-align: center;
   font-size: var(--text-meta);
   line-height: var(--leading-meta);
   color: var(--ink-10);
@@ -481,10 +536,10 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   top: 0;
   height: var(--control-h);
   border-radius: var(--radius-control);
-  background: var(--raised);
-  box-shadow: var(--shadow-button);
+  background: var(--root-ink-4);
+  box-shadow: none;
   transform: translateY(0);
-  transition: transform 220ms var(--ease-out), background-color var(--dur-hover) var(--ease-out), box-shadow var(--dur-hover) var(--ease-out);
+  transition: transform 150ms var(--ease-out), background-color var(--dur-hover) var(--ease-out);
   pointer-events: none;
   z-index: 0;
 }
@@ -499,11 +554,6 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 
 .rail-nav:has(.nav-item:nth-child(4)[aria-current="page"])::before {
   transform: translateY(calc((var(--control-h) + 2px) * 3));
-}
-
-:root[data-theme="dark"] .rail-nav::before {
-  background: var(--ink-3);
-  box-shadow: var(--shadow-button);
 }
 
 .nav-item {
@@ -752,6 +802,10 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   animation: theme-icon-swap 180ms var(--ease-out);
 }
 
+.theme-toggle[data-vt-origin="true"] {
+  view-transition-name: theme-toggle;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
@@ -764,6 +818,19 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 
 ::view-transition-new(root) {
   z-index: 9999;
+}
+
+::view-transition-group(theme-toggle) {
+  z-index: 10000;
+  animation-duration: 0ms;
+}
+
+::view-transition-old(theme-toggle) {
+  display: none;
+}
+
+::view-transition-new(theme-toggle) {
+  animation: none;
 }
 
 .theme-changing,
@@ -940,18 +1007,9 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 }
 
 .btn-secondary {
-  background: var(--raised);
+  background: var(--control);
   color: var(--ink-12);
   box-shadow: var(--shadow-button);
-}
-
-:root[data-theme="dark"] .btn-secondary {
-  background: var(--ink-3);
-}
-
-:root[data-theme="dark"] .surface-raised .btn-secondary,
-:root[data-theme="dark"] .surface-overlay .btn-secondary {
-  background: var(--ink-4);
 }
 
 .btn-ghost {
@@ -962,14 +1020,9 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 }
 
 .btn-destructive-trigger {
-  background: var(--raised);
+  background: var(--control);
   color: var(--red-11);
   box-shadow: var(--shadow-button);
-}
-
-:root[data-theme="dark"] .surface-raised .btn-destructive-trigger,
-:root[data-theme="dark"] .surface-overlay .btn-destructive-trigger {
-  background: var(--ink-4);
 }
 
 .btn-destructive-confirm {
@@ -993,7 +1046,7 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   padding: 0 11px 0 9px;
   border-radius: 999px;
   border: 0;
-  background: var(--raised);
+  background: var(--control);
   color: var(--ink-12);
   box-shadow: var(--shadow-toggle);
   font-size: var(--text-body);
@@ -1006,18 +1059,6 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 }
 
 .pill-btn[aria-pressed="true"] {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  box-shadow: var(--shadow-primary);
-}
-
-:root[data-theme="dark"] .surface-raised .pill-btn,
-:root[data-theme="dark"] .surface-overlay .pill-btn {
-  background: var(--ink-4);
-}
-
-:root[data-theme="dark"] .surface-raised .pill-btn[aria-pressed="true"],
-:root[data-theme="dark"] .surface-overlay .pill-btn[aria-pressed="true"] {
   background: var(--primary-bg);
   color: var(--primary-fg);
   box-shadow: var(--shadow-primary);
@@ -1061,31 +1102,30 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   transform: scale(0.92);
 }
 
-/* Segmented Toggle with smooth sliding thumb */
+/* Segmented Control (GenBI-Point 8px track / 6px thumb parity) */
 .seg-track {
   position: relative;
   display: inline-grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  padding: 3px;
+  padding: 4px;
   gap: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-container);
   background: var(--ink-3);
-  height: var(--control-h);
 }
 
 .seg-track::before {
   content: "";
   position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc(50% - 3px);
-  border-radius: 999px;
-  background: var(--raised);
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: var(--radius-control);
+  background: var(--control);
   box-shadow: var(--shadow-toggle);
   transform: translateX(0);
-  transition: transform 220ms var(--ease-out), background-color var(--dur-hover) var(--ease-out), box-shadow var(--dur-hover) var(--ease-out);
+  transition: transform 150ms var(--ease-out), background-color var(--dur-hover) var(--ease-out), box-shadow var(--dur-hover) var(--ease-out);
   pointer-events: none;
 }
 
@@ -1094,23 +1134,18 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   transform: translateX(100%);
 }
 
-:root[data-theme="dark"] .seg-track::before {
-  background: var(--ink-4);
-  box-shadow: 0 0 0 0.5px var(--ink-7), 0 1px 2px 0 rgb(0 0 0 / .5);
-}
-
 .seg-opt {
   position: relative;
   z-index: 1;
-  height: 30px;
-  padding: 0 12px;
+  min-height: var(--control-h);
+  padding: 6px 12px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: transparent;
   box-shadow: none;
   color: var(--ink-11);
   font-size: var(--text-body);
-  line-height: 20px;
+  line-height: var(--leading-body);
   letter-spacing: var(--tracking-label);
   display: inline-flex;
   align-items: center;
@@ -1498,7 +1533,24 @@ tbody tr.row-flash {
 .qr-code-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+}
+
+.qr-box {
+  width: 176px;
+  height: 176px;
+  padding: 12px;
+  background: #ffffff;
+  border-radius: var(--radius-container);
+  box-shadow: var(--shadow-button);
+  display: grid;
+  place-items: center;
+}
+
+.qr-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 /* Checklist rows (Security Advisor) */
@@ -1691,18 +1743,10 @@ tbody tr.row-flash {
     background: var(--primary-hover);
   }
   .btn-secondary:not(:disabled):hover,
+  .oauth-btn:not(:disabled):hover,
   .pill-btn:not([aria-pressed="true"]):not(:disabled):hover,
   .account-trigger:hover {
-    background: var(--ink-2);
-  }
-  :root[data-theme="dark"] .btn-secondary:not(:disabled):hover,
-  :root[data-theme="dark"] .pill-btn:not([aria-pressed="true"]):not(:disabled):hover {
-    background: var(--ink-4);
-  }
-  :root[data-theme="dark"] .surface-raised .btn-secondary:not(:disabled):hover,
-  :root[data-theme="dark"] .surface-raised .pill-btn:not([aria-pressed="true"]):not(:disabled):hover,
-  :root[data-theme="dark"] .surface-overlay .btn-secondary:not(:disabled):hover {
-    background: var(--ink-5);
+    background: var(--control-hover);
   }
   .btn-destructive-trigger:not(:disabled):hover {
     background: var(--red-3);
@@ -1725,7 +1769,7 @@ tbody tr.row-flash {
     color: var(--red-11);
   }
   .nav-item:not([aria-current="page"]):hover {
-    background: var(--ink-2);
+    background: var(--root-ink-3);
     color: var(--ink-12);
   }
   .seg-opt[aria-checked="false"]:hover,
@@ -2018,7 +2062,7 @@ tbody tr.row-flash {
 }
 
 @keyframes theme-icon-swap {
-  from { opacity: 0; transform: scale(0.5) rotate(-90deg); }
+  from { opacity: 0.4; transform: scale(0.6) rotate(90deg); }
   to { opacity: 1; transform: scale(1) rotate(0deg); }
 }
 

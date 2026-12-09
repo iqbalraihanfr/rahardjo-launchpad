@@ -195,11 +195,25 @@
         : 'AI: mock upstream Rp0 untuk demo.';
       $('footPay').textContent = payText;
       $('footRuntime').textContent = `${runtimeText} ${aiText}`;
+      const googleBtn = $('btnGoogleAuth');
+      const divider = $('authOAuthDivider');
+      if (googleBtn && divider) {
+        googleBtn.hidden = !h.googleAuth;
+        divider.hidden = !h.googleAuth;
+      }
     } catch (_) {
       $('footPay').textContent = 'Pembayaran: SumoPod Sandbox / simulator webhook.';
       $('footRuntime').textContent = 'Pod & AI: kontrol ledger PostgreSQL.';
     }
   }
+
+  $('btnGoogleAuth').addEventListener('click', () => {
+    const btn = $('btnGoogleAuth');
+    btn.disabled = true;
+    const lbl = btn.querySelector('span');
+    if (lbl) lbl.textContent = 'Mengarahkan ke Google…';
+    window.location.assign('/api/auth/google/start');
+  });
 
   $('authForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -464,7 +478,9 @@
 
   /* ---------------- Polling Pending Payment ---------------- */
   function startPollingIfPending(payments) {
-    const pending = (payments || []).find((p) => p.status === 'pending' && p.provider === 'sumopod');
+    const list = payments || [];
+    const pending = list.find((p) => p.orderId === state.activeOrderId && p.status === 'pending' && p.provider === 'sumopod')
+      || list.find((p) => p.status === 'pending' && p.provider === 'sumopod');
     if (!pending) {
       stopPolling();
       return;
@@ -698,12 +714,19 @@
 
       if (activeOrder.qrString && !isPaid) {
         $('checkoutQRText').textContent = activeOrder.qrString;
+        const qrVisual = $('checkoutQRVisual');
+        if (qrVisual && window.LaunchpadQR && window.LaunchpadQR.renderSVG(qrVisual, activeOrder.qrString)) {
+          qrVisual.hidden = false;
+        } else if (qrVisual) {
+          qrVisual.hidden = true;
+        }
         $('checkoutQRBox').hidden = false;
       } else {
+        if ($('checkoutQRVisual')) $('checkoutQRVisual').hidden = true;
         $('checkoutQRBox').hidden = true;
       }
 
-      $('simulatorControls').hidden = !cfg.allowSandboxSimulator;
+      $('simulatorControls').hidden = !(cfg.allowSandboxSimulator && activeOrder.provider === 'sandbox');
     }
 
     $('paymentsTableContainer').replaceChildren(buildPaymentsTable(payments));
@@ -1171,6 +1194,20 @@ print(res.choices[0].message.content)`;
     navigate(readHashView());
     renderDashboard(d);
   }
+
+  (() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const errMsg = sp.get('authError');
+      if (errMsg && $('authFormErr')) {
+        $('authFormErr').textContent = errMsg;
+        $('authFormErr').hidden = false;
+        sp.delete('authError');
+        const nextUrl = window.location.pathname + (sp.toString() ? `?${sp.toString()}` : '') + (window.location.hash || '');
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch (_) {}
+  })();
 
   loadDashboard().catch(() => {});
 })();

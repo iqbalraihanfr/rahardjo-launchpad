@@ -30,6 +30,8 @@ type Config struct {
 	PodDeployCost           int64
 	AIRequestCost           int64
 	DisableRateLimit        bool
+	SupabaseURL             string
+	SupabaseAnonKey         string
 }
 
 // Load reads configuration from process environment variables with safe local defaults.
@@ -59,6 +61,8 @@ func Load() Config {
 		PodDeployCost:           envInt64("POD_DEPLOY_COST", 10),
 		AIRequestCost:           envInt64("AI_REQUEST_COST", 8),
 		DisableRateLimit:        os.Getenv("DISABLE_RATE_LIMIT") == "1",
+		SupabaseURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("SUPABASE_URL")), "/"),
+		SupabaseAnonKey:         strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 	}
 }
 
@@ -124,6 +128,11 @@ func (c Config) HasSumoPodSandbox() bool {
 // HasLiveAIUpstream reports whether an external OpenAI-compatible AI upstream is configured.
 func (c Config) HasLiveAIUpstream() bool {
 	return c.AIUpstreamURL != "" && c.AIUpstreamKey != ""
+}
+
+// HasSupabaseAuth reports whether Supabase Auth PKCE Google OAuth is configured.
+func (c Config) HasSupabaseAuth() bool {
+	return c.SupabaseURL != "" && c.SupabaseAnonKey != ""
 }
 
 // EffectiveReasoningEffort returns the configured reasoning effort, defaulting to "low" for Google AI Studio.

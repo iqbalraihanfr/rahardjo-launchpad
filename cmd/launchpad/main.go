@@ -53,9 +53,12 @@ func main() {
 		}
 	}
 
+	appSrv := server.New(cfg, st, podRunner, aiUpstream)
+	defer appSrv.Close()
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.New(cfg, st, podRunner, aiUpstream).Handler(),
+		Handler:           appSrv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second,
