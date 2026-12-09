@@ -910,6 +910,12 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   gap: 16px;
 }
 
+@media (max-width: 960px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
 .card {
   background: var(--raised);
   border-radius: var(--radius-container);
@@ -973,6 +979,7 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
 
 .fact-row dt {
   color: var(--ink-11);
+  flex-shrink: 0;
 }
 
 .fact-row dd {
@@ -980,6 +987,8 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   color: var(--ink-12);
   text-align: right;
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Buttons & Pills */
