@@ -556,6 +556,57 @@ func TestStrictCSPAndEmbeddedAssets(t *testing.T) {
 	}
 }
 
+func TestRootStylesAllowMobilePullToRefresh(t *testing.T) {
+	_, _, h, _ := setupTestEnv(t, nil)
+
+	cssRec := doReq(h, http.MethodGet, "http://127.0.0.1:8080/assets/styles.css", "", nil, nil)
+	if cssRec.Code != http.StatusOK {
+		t.Fatalf("GET /assets/styles.css want 200, got %d", cssRec.Code)
+	}
+	css := cssRec.Body.String()
+
+	extractRuleBlock := func(selector string) string {
+		t.Helper()
+		idx := strings.Index(css, selector)
+		if idx < 0 {
+			t.Fatalf("selector %q not found in styles.css", selector)
+		}
+		rest := css[idx:]
+		end := strings.Index(rest, "}")
+		if end < 0 {
+			t.Fatalf("closing brace not found for selector %q", selector)
+		}
+		return strings.ToLower(strings.Join(strings.Fields(rest[:end+1]), " "))
+	}
+
+	rootBlock := extractRuleBlock("html, body {")
+	for _, forbidden := range []string{
+		"overscroll-behavior: none",
+		"overscroll-behavior: contain",
+		"overscroll-behavior-y: none",
+		"overscroll-behavior-y: contain",
+	} {
+		if strings.Contains(rootBlock, forbidden) {
+			t.Fatalf("root rule %q must allow pull-to-refresh, found %q", rootBlock, forbidden)
+		}
+	}
+
+	modalBodyBlock := extractRuleBlock(".modal-body {")
+	if !strings.Contains(modalBodyBlock, "overscroll-behavior: contain") {
+		t.Fatalf(".modal-body rule must contain scroll chaining (%q)", modalBodyBlock)
+	}
+
+	for _, page := range []string{"/", "/privacy", "/terms"} {
+		rec := doReq(h, http.MethodGet, "http://127.0.0.1:8080"+page, "", nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s want 200, got %d", page, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "/assets/styles.css?v=3") {
+			t.Fatalf("GET %s must reference cache-busted /assets/styles.css?v=3", page)
+		}
+	}
+}
+
 func TestGeminiHydrogenAliasReasoningAndSimRefund(t *testing.T) {
 	var seenBodies []map[string]any
 	upstreamSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

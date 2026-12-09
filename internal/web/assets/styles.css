@@ -272,7 +272,6 @@ html, body {
   line-height: var(--leading-body);
   font-weight: var(--font-weight-ui);
   font-size-adjust: 0.546;
-  overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -1657,6 +1656,7 @@ tbody tr.row-flash {
   align-items: center;
   justify-content: center;
   padding: 16px;
+  overscroll-behavior: contain;
   animation: backdrop-in 180ms var(--ease-out);
 }
 
@@ -1698,6 +1698,7 @@ tbody tr.row-flash {
 .modal-body {
   padding: 16px 20px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-foot {
@@ -1736,6 +1737,7 @@ tbody tr.row-flash {
   justify-content: flex-end;
   background: var(--backdrop);
   backdrop-filter: blur(2px);
+  overscroll-behavior: contain;
   animation: backdrop-in 180ms var(--ease-out);
 }
 
