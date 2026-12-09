@@ -298,8 +298,21 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--focus-ring);
 }
 
-.rail :focus-visible {
+.rail :focus-visible,
+.auth-top :focus-visible {
   box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--focus-ring);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .mono {
@@ -677,12 +690,87 @@ button, .btn, .pill-btn, .nav-item, .seg-opt {
   color: var(--ink-12);
 }
 
+.strip-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .strip-status {
   display: flex;
   align-items: center;
   gap: 12px;
   font-size: var(--text-meta);
   color: var(--ink-11);
+}
+
+/* GenBI-Point ModeToggle + View Transition Circular Reveal */
+.theme-toggle {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-11);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 140ms var(--ease-out), background-color var(--dur-hover) var(--ease-out), color var(--dur-hover) var(--ease-out);
+}
+
+.theme-toggle:not(:disabled):active {
+  transform: scale(0.92);
+}
+
+.theme-icon {
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+:root:not([data-theme="dark"]) .theme-icon-sun {
+  display: block;
+}
+
+:root:not([data-theme="dark"]) .theme-icon-moon {
+  display: none;
+}
+
+:root[data-theme="dark"] .theme-icon-sun {
+  display: none;
+}
+
+:root[data-theme="dark"] .theme-icon-moon {
+  display: block;
+}
+
+.theme-toggle[data-theme-toggled="true"] .theme-icon {
+  animation: theme-icon-swap 180ms var(--ease-out);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+.theme-changing,
+.theme-changing *,
+.theme-changing *::before,
+.theme-changing *::after {
+  transition: none !important;
 }
 
 .panel-main {
@@ -1624,9 +1712,13 @@ tbody tr.row-flash {
   }
   .btn-ghost:not(:disabled):hover,
   .icon-btn:not(:disabled):hover,
+  .theme-toggle:not(:disabled):hover,
   .menu-item:hover {
     background: var(--ink-2);
     color: var(--ink-12);
+  }
+  :root[data-theme="dark"] .theme-toggle:not(:disabled):hover {
+    background: var(--ink-3);
   }
   .menu-item.danger:hover {
     background: var(--red-3);
@@ -1925,6 +2017,11 @@ tbody tr.row-flash {
   to { background-color: transparent; }
 }
 
+@keyframes theme-icon-swap {
+  from { opacity: 0; transform: scale(0.5) rotate(-90deg); }
+  to { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dot.live::after {
     animation: none;
@@ -1935,6 +2032,7 @@ tbody tr.row-flash {
   .drawer-card,
   .popover-menu,
   .toast,
+  .theme-toggle[data-theme-toggled="true"] .theme-icon,
   .panel-main > section:not([hidden]) {
     animation: none !important;
   }

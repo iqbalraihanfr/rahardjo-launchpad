@@ -207,9 +207,80 @@ func TestOpenAIUpstreamEmptyContentTriggersFailover(t *testing.T) {
 	}
 }
 
+func TestOpenAIUpstreamTimeoutTriggersFailoverAndCooldown(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		attempts []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req ChatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		attempts = append(attempts, req.Model)
+		mu.Unlock()
+
+		if req.Model == "gemini-3.7-flash" {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(350 * time.Millisecond):
+			}
+		}
+		_ = json.NewEncoder(w).Encode(ChatResponse{
+			ID:      "chatcmpl-timeout-fb",
+			Model:   req.Model,
+			Choices: []ChatChoice{{Index: 0, Message: ChatMessage{Role: "assistant", Content: "ok"}, FinishReason: "stop"}},
+			Usage:   UsageInfo{PromptTokens: 10, CompletionTokens: 10, TotalTokens: 20},
+		})
+	}))
+	defer srv.Close()
+
+	now := time.Unix(1700000000, 0)
+	up := &OpenAIUpstream{
+		BaseURL:          srv.URL,
+		APIKey:           "test-key",
+		FallbackModels:   []string{"gemini-3.6-flash"},
+		CooldownDuration: 60 * time.Second,
+		AttemptTimeout:   120 * time.Millisecond,
+		Now:              func() time.Time { return now },
+		Client:           srv.Client(),
+	}
+
+	r1, err := up.ChatCompletion(context.Background(), ChatRequest{
+		Model:    "gemini-3.7-flash",
+		Messages: []ChatMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil || r1.Model != "gemini-3.6-flash" {
+		t.Fatalf("req1 expected failover to gemini-3.6-flash, got resp=%+v err=%v", r1, err)
+	}
+
+	// Second call within cooldown skips the timed-out gemini-3.7-flash immediately.
+	now = now.Add(15 * time.Second)
+	r2, err := up.ChatCompletion(context.Background(), ChatRequest{
+		Model:    "gemini-3.7-flash",
+		Messages: []ChatMessage{{Role: "user", Content: "hi2"}},
+	})
+	if err != nil || r2.Model != "gemini-3.6-flash" {
+		t.Fatalf("req2 expected cached skip to gemini-3.6-flash, got resp=%+v err=%v", r2, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.6-flash"}
+	if strings.Join(attempts, ",") != strings.Join(want, ",") {
+		t.Fatalf("expected attempts %v, got %v", want, attempts)
+	}
+}
+
 func TestCalculateTokenCredits(t *testing.T) {
 	if got := CalculateTokenCredits("gemini-2.5-flash", UsageInfo{PromptTokens: 10, CompletionTokens: 10}, 8); got != 1 {
 		t.Fatalf("expected min 1 credit for tiny gemini-2.5-flash prompt, got %d", got)
+	}
+	if got := CalculateTokenCredits("gemini-3.5-flash-lite", UsageInfo{PromptTokens: 10, CompletionTokens: 10}, 8); got != 1 {
+		t.Fatalf("expected min 1 credit for tiny gemini-3.5-flash-lite prompt, got %d", got)
+	}
+	if got := CalculateTokenCredits("gemini-3.6-flash", UsageInfo{PromptTokens: 10, CompletionTokens: 10}, 8); got != 2 {
+		t.Fatalf("expected min 2 credits for tiny gemini-3.6-flash prompt, got %d", got)
 	}
 	if got := CalculateTokenCredits("gemini-4-hydrogen", UsageInfo{PromptTokens: 10, CompletionTokens: 10}, 8); got != 2 {
 		t.Fatalf("expected min 2 credits for tiny hydrogen prompt, got %d", got)

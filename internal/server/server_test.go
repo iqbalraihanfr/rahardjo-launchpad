@@ -705,3 +705,22 @@ func TestAIDynamicTokenSettlementAndIdempotentStoreGuards(t *testing.T) {
 		t.Fatalf("idempotent settle/refund violated balance: s1=%d s2=%d r=%d", sBal1, sBal2, rBal)
 	}
 }
+
+func TestThemeAssetServedWithStrictCSP(t *testing.T) {
+	_, _, h, _ := setupTestEnv(t, nil)
+
+	rec := doReq(h, http.MethodGet, "http://127.0.0.1:8080/assets/theme.js", "", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /assets/theme.js, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/javascript") {
+		t.Fatalf("unexpected content type for theme.js: %q", ct)
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-inline") {
+		t.Fatalf("expected strict CSP without unsafe-inline, got %q", csp)
+	}
+	if !strings.Contains(rec.Body.String(), "startViewTransition") {
+		t.Fatalf("expected View Transition logic inside theme.js asset")
+	}
+}

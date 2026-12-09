@@ -29,36 +29,6 @@
     lastAIReplyText: '',
   };
 
-  /* ---------------- Theme ---------------- */
-  function initTheme() {
-    let saved = '';
-    try { saved = localStorage.getItem('lp_theme') || ''; } catch (_) {}
-    if (saved !== 'light' && saved !== 'dark') {
-      saved = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-    applyTheme(saved, false);
-  }
-
-  function applyTheme(theme, persist = true) {
-    document.documentElement.setAttribute('data-theme', theme);
-    if (persist) {
-      try { localStorage.setItem('lp_theme', theme); } catch (_) {}
-    }
-    document.querySelectorAll('[data-theme-val]').forEach((btn) => {
-      btn.setAttribute('aria-checked', btn.dataset.themeVal === theme ? 'true' : 'false');
-    });
-    const mBtn = $('mobileThemeBtn');
-    if (mBtn) mBtn.textContent = theme === 'dark' ? 'Terang' : 'Gelap';
-  }
-
-  document.querySelectorAll('[data-theme-val]').forEach((btn) => {
-    btn.addEventListener('click', () => applyTheme(btn.dataset.themeVal));
-  });
-  $('mobileThemeBtn').addEventListener('click', () => {
-    const cur = document.documentElement.getAttribute('data-theme') || 'light';
-    applyTheme(cur === 'dark' ? 'light' : 'dark');
-  });
-
   /* ---------------- Helpers ---------------- */
   function showNotice(msg, title = 'Terjadi kendala', tone = 'red') {
     const box = $('globalNotice');
@@ -1202,6 +1172,5 @@ print(res.choices[0].message.content)`;
     renderDashboard(d);
   }
 
-  initTheme();
   loadDashboard().catch(() => {});
 })();

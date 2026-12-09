@@ -121,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /assets/styles.css", s.handleAsset("assets/styles.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /assets/theme.js", s.handleAsset("assets/theme.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/app.js", s.handleAsset("assets/app.js", "application/javascript; charset=utf-8"))
 
 	mux.HandleFunc("POST /api/register", s.handleRegister)

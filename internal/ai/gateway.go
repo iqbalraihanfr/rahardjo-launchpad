@@ -114,6 +114,8 @@ func PricingForModel(model string) ModelPricing {
 	switch {
 	case strings.Contains(m, "hydrogen"):
 		return ModelPricing{InputPer1K: 8.0, OutputPer1K: 24.0, MinCredits: 2}
+	case strings.Contains(m, "flash-lite"):
+		return ModelPricing{InputPer1K: 4.0, OutputPer1K: 12.0, MinCredits: 1}
 	case strings.Contains(m, "gemini-3"):
 		return ModelPricing{InputPer1K: 6.0, OutputPer1K: 18.0, MinCredits: 2}
 	default:
@@ -135,6 +137,15 @@ func CalculateTokenCredits(model string, usage UsageInfo, maxReserve int64) int6
 	return credits
 }
 
+var defaultUpstreamClient = &http.Client{
+	Transport: &http.Transport{
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 64,
+		IdleConnTimeout:     90 * time.Second,
+		TLSHandshakeTimeout: 5 * time.Second,
+	},
+}
+
 // OpenAIUpstream forwards chat completion requests to an explicitly configured OpenAI-compatible API.
 type OpenAIUpstream struct {
 	BaseURL                string
@@ -142,6 +153,7 @@ type OpenAIUpstream struct {
 	DefaultReasoningEffort string
 	FallbackModels         []string
 	CooldownDuration       time.Duration
+	AttemptTimeout         time.Duration
 	Now                    func() time.Time
 	Client                 *http.Client
 
@@ -150,6 +162,13 @@ type OpenAIUpstream struct {
 }
 
 func (o *OpenAIUpstream) Name() string { return "openai-compatible" }
+
+func (o *OpenAIUpstream) attemptTimeout() time.Duration {
+	if o.AttemptTimeout > 0 {
+		return o.AttemptTimeout
+	}
+	return 10 * time.Second
+}
 
 func (o *OpenAIUpstream) now() time.Time {
 	if o.Now != nil {
@@ -279,7 +298,10 @@ func (o *OpenAIUpstream) doSingleAttempt(ctx context.Context, req ChatRequest) (
 	if err != nil {
 		return ChatResponse{}, 0, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(o.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
+	attemptCtx, cancel := context.WithTimeout(ctx, o.attemptTimeout())
+	defer cancel()
+
+	httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, strings.TrimRight(o.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return ChatResponse{}, 0, err
 	}
@@ -288,7 +310,7 @@ func (o *OpenAIUpstream) doSingleAttempt(ctx context.Context, req ChatRequest) (
 
 	client := o.Client
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+		client = defaultUpstreamClient
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
