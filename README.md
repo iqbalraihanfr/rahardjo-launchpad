@@ -106,7 +106,22 @@ curl http://127.0.0.1:8080/v1/balance \
 
 ## Verification
 
-See [docs/VERIFICATION.md](docs/VERIFICATION.md) and [docs/HANDOFF.md](docs/HANDOFF.md) for the full test suite (`go test -race ./...`), concurrency stress tests (50 parallel AI calls, 16 parallel signed webhooks), `linux/amd64` static build, and local `docker inspect` verification.
+See [docs/VERIFICATION.md](docs/VERIFICATION.md), [docs/HANDOFF.md](docs/HANDOFF.md), and [bench/streaming-proxy/RESULTS.md](bench/streaming-proxy/RESULTS.md) for the full test suite (`go test -race ./...`), concurrency stress tests (50 parallel AI calls, 16 parallel signed webhooks), `linux/amd64` static build, local `docker inspect` verification, and the isolated Go vs Rust SSE streaming proxy benchmark.
+
+---
+
+## Go vs Rust SSE Streaming Proxy Benchmark (Measured)
+
+Before introducing a second language stack for `/v1/chat/completions`, we benchmarked an isolated **Rust (`Axum` + `Tokio` + `reqwest`)** SSE streaming proxy head-to-head against an equivalent **Go (`net/http`)** proxy under identical conditions (`500` requests × `2` runs at `c=100` and `c=250`, ~300 ms / 3281-byte mock SSE stream, `cmp` byte-identical parity). See [bench/streaming-proxy/RESULTS.md](bench/streaming-proxy/RESULTS.md).
+
+| Proxy | Concurrency | Error % | p95 ms (Run 1 / Run 2) | Peak RSS MiB (Run 1 / Run 2) |
+| :--- | :--- | :--- | :--- | :--- |
+| Go (`net/http`) | 100 | 0.00% | 340.4 / 326.4 | 24.7 / 26.6 |
+| Rust (`Axum`) | 100 | 0.00% | 326.0 / 335.3 | 10.0 / 10.0 |
+| Go (`net/http`) | 250 | 0.00% | 335.9 / 336.5 | 42.1 / 39.1 |
+| Rust (`Axum`) | 250 | 0.00% | 352.8 / 334.6 | 19.4 / 20.2 |
+
+**Verdict: keep Go only.** Latency and throughput were equal within run-to-run noise; Rust saved ~20 MiB peak RSS at 250 concurrent streams (`19–20 MiB` vs `39–42 MiB`), which is negligible relative to multi-second real LLM stream durations and does not justify dual-toolchain complexity.
 
 ---
 
@@ -116,4 +131,4 @@ See [docs/VERIFICATION.md](docs/VERIFICATION.md) and [docs/HANDOFF.md](docs/HAND
 2. **Redis rate limiting:** Per-key `RPM` / `TPM` sliding-window limits alongside Postgres budget enforcement.
 3. **SSE streaming settlement:** Streaming `POST /v1/chat/completions` (`stream=true`) with `stream_options.include_usage` post-stream settlement.
 4. **Live LLM upstream:** Configurable OpenAI-compatible router upstream with per-model pricing.
-5. **Planned Rust Data-Plane Benchmark PoC:** Build an isolated Rust (`Axum` / `Tokio`) streaming proxy for `/v1/chat/completions` and benchmark it head-to-head against the equivalent Go proxy (p95 latency, RSS memory, and error rate under identical concurrent streaming load) before deciding whether operating two stacks is justified.
+5. **Rust data plane (evaluated & deferred):** Measured via [bench/streaming-proxy/RESULTS.md](bench/streaming-proxy/RESULTS.md) (keep Go-only unless single-node tens of thousands of streams make RSS the binding limit after tuning `GOMEMLIMIT`/`GOGC`).

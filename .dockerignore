@@ -1,0 +1,10 @@
+.git
+.gitignore
+.env
+.env.*
+bench/
+docs/
+**/target/
+*.bin
+coverage.out
+.DS_Store
