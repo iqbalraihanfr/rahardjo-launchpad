@@ -812,6 +812,13 @@
   $('btnSimReplay').addEventListener('click', () => triggerSimWebhook($('btnSimReplay'), 'Menguji…'));
 
   /* ---------------- Render Pods & Security ---------------- */
+  function shortImageName(image) {
+    const s = String(image || '').trim();
+    if (!s) return 'busybox';
+    const at = s.indexOf('@');
+    return at > 0 ? s.slice(0, at) : s;
+  }
+
   function renderPodsView(d) {
     const cfg = d.config;
     $('btnDeployPod').textContent = `Deploy pod (${cfg.podDeployCost} kredit)`;
@@ -824,7 +831,7 @@
       for (const t of (d.templates || [])) {
         const opt = document.createElement('option');
         opt.value = t.id;
-        opt.textContent = `${t.name} (${t.image})`;
+        opt.textContent = `${t.name} (${shortImageName(t.image)})`;
         sel.appendChild(opt);
       }
     }

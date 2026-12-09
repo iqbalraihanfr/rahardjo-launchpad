@@ -103,42 +103,42 @@ func baseHardening(mode string) HardeningReport {
 // ComputeSecurityAdvisor evaluates active runtime isolation and hardening posture (0-100).
 func ComputeSecurityAdvisor(appEnv, runnerMode string) SecurityAdvisor {
 	prodIsolated := !(strings.EqualFold(appEnv, "production") && runnerMode == "local-docker")
-	runnerDetail := "Control plane terisolasi dari runtime container."
+	runnerDetail := "Layanan web berjalan terpisah dari runtime container."
 	switch runnerMode {
 	case "local-docker":
-		runnerDetail = "Container berjalan di host terisolasi dengan batas cgroup dan namespace ketat."
+		runnerDetail = "Container berjalan pada runtime lokal terisolasi dengan pembatasan cgroup ketat."
 	case "remote-docker":
-		runnerDetail = "Control plane bebas docker.sock; container berjalan di worker terisolasi via tunnel terotentikasi."
+		runnerDetail = "Layanan web berjalan terpisah penuh dari worker container terisolasi."
 	}
 
 	checks := []SecurityCheck{
 		{
 			ID:     "allowlist_templates",
-			Label:  "Allowlisted Templates Only",
+			Label:  "Template terverifikasi",
 			Passed: true,
-			Detail: "No user-supplied container image or arbitrary shell command accepted.",
+			Detail: "Hanya menjalankan template pod resmi yang telah disetujui; tidak menerima image atau perintah bebas.",
 		},
 		{
 			ID:     "non_root_and_readonly",
-			Label:  "Non-Root & Read-Only RootFS",
+			Label:  "Eksekusi non-root & filesystem read-only",
 			Passed: true,
-			Detail: "--user 65534:65534 with --read-only filesystem enforced.",
+			Detail: "Container berjalan sebagai pengguna tanpa hak admin dengan root filesystem baca-saja.",
 		},
 		{
 			ID:     "caps_and_privs",
-			Label:  "Drop All Capabilities + No New Privs",
+			Label:  "Pembatasan hak akses kernel",
 			Passed: true,
-			Detail: "--cap-drop=ALL and --security-opt=no-new-privileges.",
+			Detail: "Seluruh capability Linux dicabut dan eskalasi hak akses proses diblokir.",
 		},
 		{
 			ID:     "network_and_cgroups",
-			Label:  "Network=None & Strict Cgroup Limits",
+			Label:  "Isolasi jaringan & batas resource",
 			Passed: true,
-			Detail: "--network=none, --memory=32m, --cpus=0.10, --pids-limit=16.",
+			Detail: "Akses jaringan keluar dimatikan dengan batas memori 32 MB, 0,10 CPU, dan maksimal 16 proses.",
 		},
 		{
 			ID:     "prod_socket_isolation",
-			Label:  "Isolasi Control Plane",
+			Label:  "Isolasi runtime container",
 			Passed: prodIsolated,
 			Detail: runnerDetail,
 		},
