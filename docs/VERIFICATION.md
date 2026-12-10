@@ -86,7 +86,7 @@ Measured head-to-head on macOS Apple M1 (8 cores, loopback, 500 requests per run
 
 ## 5. Live Option B Production Verification (`https://launchpad.rahardjo.dev`)
 
-Verified on `2026-12-09` (WIB) after deploying commit `a6b4c2a` via Coolify using [docker-compose.coolify.yml](../docker-compose.coolify.yml) with TLS over Cloudflare DNS-only:
+Verified on `2026-12-09` (WIB) after deploying commit `114b72e` via Coolify using [docker-compose.coolify.yml](../docker-compose.coolify.yml) with TLS over Cloudflare DNS-only:
 
 - **Container isolation & resource caps (`docker inspect`):**
   - App & PostgreSQL containers running healthy (`postgres:16-alpine` + static Go multi-stage `alpine:3.21` binary).
@@ -108,14 +108,14 @@ Verified on `2026-12-09` (WIB) after deploying commit `a6b4c2a` via Coolify usin
 
 ---
 
-## 6. Tactile UI/UX Overhaul, Strict CSP & Live Browser Click-Through (`8971a4d` -> `94f49b3`)
+## 6. Tactile UI/UX Overhaul, Strict CSP & Live Browser Click-Through (`fe14dea` -> `41c9c1b`)
 
-Verified on `2026-12-09` (WIB) after deploying commits `8971a4d` (Tactile UI/UX rebuild, `gemini-4-hydrogen` / SumoPod Sandbox backend readiness, strict CSP) and `94f49b3` (`isPaidStatus` fix for backend `completed` payment rows) to `https://launchpad.rahardjo.dev` via Coolify:
+Verified on `2026-12-09` (WIB) after deploying commits `fe14dea` (Tactile UI/UX rebuild, `gemini-4-hydrogen` / SumoPod Sandbox backend readiness, strict CSP) and `41c9c1b` (`isPaidStatus` fix for backend `completed` payment rows) to `https://launchpad.rahardjo.dev` via Coolify:
 
 - **Container isolation & build health (`docker inspect` & `docker ps`):**
   - Launchpad and PostgreSQL 16 containers reported healthy.
   - `mounts=` empty (zero `/var/run/docker.sock` mount), `Memory=268435456` (`256m`), `NanoCpus=500000000` (`0.5` CPU).
-- **Local unit/integration & JS checks (`94f49b3`):**
+- **Local unit/integration & JS checks (`41c9c1b`):**
   - `node --check internal/web/assets/app.js` -> exit `0`
   - `go vet ./...` -> exit `0`
   - `go test -race -count=1 ./...` -> `internal/payment` `1.588s`, `internal/server` `9.313s` (all pass)
@@ -126,25 +126,25 @@ Verified on `2026-12-09` (WIB) after deploying commits `8971a4d` (Tactile UI/UX 
 - **Live Browser End-to-End Click-Through (`https://launchpad.rahardjo.dev/`, `window.__errs` = `[]`):**
   1. **Auth & Theme + Mobile Overflow:** Kartu masuk/daftar terpusat `440px`, footnote lingkup sandbox, validasi inline menolak underscore dan menerima tanda hubung, toggle Radix Sand Light (`rgb(249, 249, 248)`) / Dark (`rgb(8, 8, 7)`), viewport ponsel `390×844` menghasilkan `scrollWidth === 390` (nol overflow horizontal).
   2. **Key Reveal Modal:** Registrasi membuka modal sekali tampil dengan prefix `sk-rlp-`, tombol lanjut terkunci sampai checkbox persetujuan dicentang.
-  3. **Overview & Billing Idempotency:** Overview menampilkan saldo awal `0 kredit` dan CTA `"Top up saldo"`. Di `#/billing`, webhook bertanda tangan untuk order 100 kredit mengubah saldo menjadi `100 kredit` dan ledger `+100`. Setelah perbaikan `94f49b3`, order 50 kredit beralih dari `"Menunggu webhook…"` ke `"Pembayaran diterima"` dengan status `"Lunas"` dan saldo `82 -> 132 kredit`. Uji replay duplikat mempertahankan saldo `132 kredit`.
+  3. **Overview & Billing Idempotency:** Overview menampilkan saldo awal `0 kredit` dan CTA `"Top up saldo"`. Di `#/billing`, webhook bertanda tangan untuk order 100 kredit mengubah saldo menjadi `100 kredit` dan ledger `+100`. Setelah perbaikan `41c9c1b`, order 50 kredit beralih dari `"Menunggu webhook…"` ke `"Pembayaran diterima"` dengan status `"Lunas"` dan saldo `82 -> 132 kredit`. Uji replay duplikat mempertahankan saldo `132 kredit`.
   4. **Pods Drawer & Confirm Modal:** Deploy pod uji mengurangi saldo `100 -> 90 kredit`. Tombol `Log` membuka drawer dengan 6 fakta hardening dan log runner. Tombol `Hentikan` memunculkan dialog konfirmasi sebelum mengubah status pod ke `stopped`.
   5. **AI Gateway, Refund & Snippets:** `Model: gpt-4o-mini` menghasilkan jawaban + struk `model gpt-4o-mini · upstream mock-local · 22/22 token · -8 kredit · saldo 82 kredit`; simulasi gagal upstream memicu auto-refund (`0 kredit ditagih (auto-refund) · saldo tetap 82 kredit`); toggle snippet `Python OpenAI` (`#codeSnippet`) & `curl` berjalan mulus.
   6. **Mobile Console (`390×844`) & Logout:** `mobile-nav` fixed di bawah (`56px`, `top: 788`, `bottom: 844`), `scrollWidth: 375 <= innerWidth: 390`, logout kembali ke `#authView` dengan `0` JS error maupun pelanggaran CSP.
-- **Zero-regression & host headroom pasca-`94f49b3`:**
+- **Zero-regression & host headroom pasca-`41c9c1b`:**
   - Co-hosted production applications returned HTTP 200.
   - Shared VPS `free -m`: `4493 MiB` available / `7623 MiB` total.
 
 ---
 
-## 7. Live Google AI Studio, Dynamic Token Settlement, 60s Circuit Breaker, Tactile Motion & T2 Hardening (`629adb7` -> `25f5d04`)
+## 7. Live Google AI Studio, Dynamic Token Settlement, 60s Circuit Breaker, Tactile Motion & T2 Hardening (`6f56b70` -> `70614bd`)
 
-Verified on `2026-12-09` (WIB) after deploying commits `629adb7` (AI model failover chain, CSS sliding transitions, layered focus halos, `#envBadge` removal) and `25f5d04` (dynamic token settlement + partial refund, 60s per-model circuit breaker, empty-content retry guard, `handleSandboxConfirm` `provider == "sandbox"` guard, idempotent `SettleAIUsage`/`RefundAIUsage` SQL guards, constant-time `handleLogin`) to `https://launchpad.rahardjo.dev` via Coolify:
+Verified on `2026-12-09` (WIB) after deploying commits `6f56b70` (AI model failover chain, CSS sliding transitions, layered focus halos, `#envBadge` removal) and `70614bd` (dynamic token settlement + partial refund, 60s per-model circuit breaker, empty-content retry guard, `handleSandboxConfirm` `provider == "sandbox"` guard, idempotent `SettleAIUsage`/`RefundAIUsage` SQL guards, constant-time `handleLogin`) to `https://launchpad.rahardjo.dev` via Coolify:
 
 - **Container isolation & secret verification (`docker ps`, `docker inspect`, `sha256sum`):**
   - Launchpad and PostgreSQL 16 containers reported healthy.
   - `mounts=` empty (zero `/var/run/docker.sock` mount), `Memory=268435456` (`256m`), `NanoCpus=500000000` (`0.5` CPU).
   - The deployed Google AI Studio key matched the configured secret.
-- **Local unit, integration & CSP checks (`25f5d04`):**
+- **Local unit, integration & CSP checks (`70614bd`):**
   - `node --check internal/web/assets/app.js`, zero `transition: all`, zero inline `style=` / `.style`, zero `envBadge`, zero personal home paths.
   - `go vet ./...` -> exit `0`
   - `go test -race -count=1 ./...` -> `internal/ai` `2.155s`, `internal/payment` `2.143s`, `internal/server` `29.146s` (all pass, including `TestOpenAIUpstreamCircuitBreakerSkipsCooledModel`, `TestOpenAIUpstreamEmptyContentTriggersFailover`, `TestCalculateTokenCredits`, `TestAIDynamicTokenSettlementAndIdempotentStoreGuards`, and `provider != "sandbox"` HTTP `403` guard).
@@ -171,9 +171,9 @@ Verified on `2026-12-09` (WIB) after deploying commits `629adb7` (AI model failo
   - Co-hosted production applications returned HTTP 200.
   - Shared VPS `free -m`: `4498 MiB` available / `7623 MiB` total.
 
-## 8. Descending Gemini 3.x Ladder, Attempt Timeout & Theme Switcher (`a0380b3`)
+## 8. Descending Gemini 3.x Ladder, Attempt Timeout & Theme Switcher (`e182123`)
 
-- **Local Quality Gate (`a0380b3`):**
+- **Local Quality Gate (`e182123`):**
   - `node --check internal/web/assets/theme.js internal/web/assets/app.js` -> exit `0`
   - Static CSP & motion hygiene: inline `style=` count `0`, `.style` mutation count `0`, `transition: all` count `0`, zero personal home paths.
   - `go vet ./...` -> exit `0`
@@ -184,7 +184,7 @@ Verified on `2026-12-09` (WIB) after deploying commits `629adb7` (AI model failo
   - `gemini-3.7-flash` -> request timeout (`15s`)
   - `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-3.5-flash-lite` -> `HTTP 200 OK`
 - **Live Coolify deployment:**
-  - `docker ps` -> `launchpad` (`a0380b3`) & `postgres:16-alpine` keduanya `(healthy)`
+  - `docker ps` -> `launchpad` (`e182123`) & `postgres:16-alpine` keduanya `(healthy)`
   - `docker inspect` -> `mounts=[]`, `binds=<no value>`, `mem=268435456` (`256m`), `cpus=500000000` (`0.5`), `LAUNCHPAD_LOCAL_DOCKER=0`, `APP_ENV=production`
   - Env gateway aktif: `AI_UPSTREAM_MODEL=gemini-4-hydrogen`, `AI_UPSTREAM_FALLBACK_MODELS=gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite`
   - `curl -4` pada `/` & `/assets/theme.js` -> `HTTP/2 200` dengan header `Content-Security-Policy` ketat (`script-src 'self'; style-src 'self'`, nol `'unsafe-inline'`).
@@ -200,16 +200,16 @@ Verified on `2026-12-09` (WIB) after deploying commits `629adb7` (AI model failo
   - Co-hosted production applications returned HTTP 200.
   - Shared VPS `free -m`: `4500 MiB` available / `7623 MiB` total.
 
-## 9. Radix Slate SaaS UI, SCS + Supabase Auth (`SMP-005`), Live SumoPod Sandbox E2E & Mobile/Responsive Fixes (`6d5101c` -> `048e023`)
+## 9. Radix Slate SaaS UI, SCS + Supabase Auth (`SMP-005`), Live SumoPod Sandbox E2E & Mobile/Responsive Fixes (`ffe2d75` -> `81a1d64`)
 
-Verified on `2026-12-09` (WIB) across commits `6d5101c` (Radix Slate tokens, SVG QR renderer `qr.js`, `alexedwards/scs/v2` + `pgxstore` sessions, Supabase PKCE/JWKS `keyfunc/v3`, `event_type` SumoPod webhook hardening), `721720b` (real-SaaS copy cleanup, removal of forced onboarding API key modal, dynamic `/auth/v1/settings` Google OAuth gate), and `048e023` (responsive `.grid-2` <=960px + `.fact-row dd` wrapping fix) on live `https://launchpad.rahardjo.dev`:
+Verified on `2026-12-09` (WIB) across commits `ffe2d75` (Radix Slate tokens, SVG QR renderer `qr.js`, `alexedwards/scs/v2` + `pgxstore` sessions, Supabase PKCE/JWKS `keyfunc/v3`, `event_type` SumoPod webhook hardening), `b292b68` (real-SaaS copy cleanup, removal of forced onboarding API key modal, dynamic `/auth/v1/settings` Google OAuth gate), and `81a1d64` (responsive `.grid-2` <=960px + `.fact-row dd` wrapping fix) on live `https://launchpad.rahardjo.dev`:
 
-- **Local Quality Gate (`721720b` & `048e023`):**
+- **Local Quality Gate (`b292b68` & `81a1d64`):**
   - `node --check internal/web/assets/theme.js internal/web/assets/qr.js internal/web/assets/app.js` -> exit `0`
   - Static CSP & path hygiene: inline `style=` count `0`, `.style` mutation count `0`, `transition: all` count `0`, zero personal home paths.
   - `go vet ./...` -> exit `0`
-  - `go test -race -count=1 ./...` on `721720b` -> all packages PASS (`internal/ai` `2.086s`, `internal/auth` `1.955s` including `TestGoogleEnabledCachingAndFailClosed`, `internal/payment` `1.951s`, `internal/server` `29.555s` including `TestSupabaseGoogleOAuthPKCEFlow` with enabled & disabled `/auth/v1/settings` cases).
-  - Quick verification after CSS-only edit `048e023`: `go test -count=1 ./internal/web/... ./internal/auth/... ./internal/ai/... ./internal/payment/...` PASS (`internal/auth` `0.623s`, `internal/ai` `0.745s`, `internal/payment` `0.617s`).
+  - `go test -race -count=1 ./...` on `b292b68` -> all packages PASS (`internal/ai` `2.086s`, `internal/auth` `1.955s` including `TestGoogleEnabledCachingAndFailClosed`, `internal/payment` `1.951s`, `internal/server` `29.555s` including `TestSupabaseGoogleOAuthPKCEFlow` with enabled & disabled `/auth/v1/settings` cases).
+  - Quick verification after CSS-only edit `81a1d64`: `go test -count=1 ./internal/web/... ./internal/auth/... ./internal/ai/... ./internal/payment/...` PASS (`internal/auth` `0.623s`, `internal/ai` `0.745s`, `internal/payment` `0.617s`).
 - **Live Coolify deployment:**
   - Launchpad and PostgreSQL 16 containers reported healthy.
   - `docker inspect` -> `mounts=[]`, `binds=<no value>`, `Memory=268435456` (`256m`), `NanoCpus=500000000` (`0.5` CPU), `LAUNCHPAD_LOCAL_DOCKER=0`, `APP_ENV=production`.
@@ -217,23 +217,23 @@ Verified on `2026-12-09` (WIB) across commits `6d5101c` (Radix Slate tokens, SVG
 - **Dynamic Supabase Auth & Session Verification (separate dedicated Supabase project):**
   - `GET /healthz` -> `{"aiModel":"gemini-4-hydrogen","appEnv":"production","db":"ok","googleAuth":false,"liveAIUpstream":true,"runtime":"simulated","status":"ok","sumoPodSandbox":true}`.
   - Dynamic `/auth/v1/settings` gate verified live: while Google provider lacks Client ID/Secret on Supabase (`Disabled`), UI hides `"Lanjutkan dengan Google"` and `GET /api/auth/google/start` returns `HTTP/2 303` -> `/?authError=Login+Google+belum+diaktifkan.` (never exposing raw Supabase `400` JSON).
-  - Pre-gate probe (`6d5101c`) verified PKCE S256 redirect URL + `__Host-lp_pkce` (`Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`) and `__Host-lp_session` SCS PostgreSQL-backed cookie (`Secure; HttpOnly; SameSite=Lax`).
+  - Pre-gate probe (`ffe2d75`) verified PKCE S256 redirect URL + `__Host-lp_pkce` (`Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`) and `__Host-lp_session` SCS PostgreSQL-backed cookie (`Secure; HttpOnly; SameSite=Lax`).
 - **Live Rp0 SumoPod Managed Payment Sandbox E2E Webhook & Live Gemini Settlement:**
   - `Save & Test` webhook from SumoPod Managed Payment Sandbox (`Rahardjo Launchpad`) to `https://launchpad.rahardjo.dev/api/webhooks/sumopod` returned `Response: 200`.
   - Live `POST /api/topups` created a sandbox QRIS order for 10,000 demo credits on the owner smoke-test account. The pending order appeared in the provider dashboard with a sandbox checkout link.
   - SumoPod Sandbox `Simulate Payment` delivered a live Svix `payment.completed` webhook. The ledger recorded `+10000` (`source: "sumopod-webhook"`), the order became `completed`, and the balance reached `10000`.
   - The same account called `POST /api/ai` and received HTTP 200 via the Gemini fallback ladder (`gemini-4-hydrogen -> gemini-3.6-flash`, `11/27` tokens / `354` total). The gateway reserved 8 credits, charged 2, refunded 6, and left a balance of 9998.
 - **Browser Visual Verification (PNG screenshot inspection, `window.__errs=[]`, `window.__csp=[]`):**
-  - `#authView` Dark & Light (`721720b`): cool Radix Slate ground (`#09090b` / `#f9f9fb`), pinned top-right `ModeToggle` (`data-vt-origin` View Transition + clockwise rotation), crisp `8px`/`6px` `SegmentedControl`, clean SaaS copy (`© Rahardjo Launchpad`, placeholder `Contoh: nama-anda`), Google button cleanly hidden.
-  - Onboarding & Console (`721720b` -> `048e023`): registration lands directly on `#/overview` with `#keyModalBackdrop` hidden (no forced modal; modal opens only when clicking `Buat API key` in `#/ai`), no `#stripStatus` debug bar, live `10.000` top-up renders `sumo.sandbox.pymnt.global` checkout link with simulator controls hidden, `#accountMenu` `"Ikuti tema sistem"` switches cleanly, mobile `390×844` `scrollWidth=375 <= 390`, and desktop split `777×794` (`048e023`) stacks `.grid-2` cleanly (`458px` single column) with `endpointRightOverflowsCard=false`.
-- **Zero-regression host check pasca-`048e023`:**
+  - `#authView` Dark & Light (`b292b68`): cool Radix Slate ground (`#09090b` / `#f9f9fb`), pinned top-right `ModeToggle` (`data-vt-origin` View Transition + clockwise rotation), crisp `8px`/`6px` `SegmentedControl`, clean SaaS copy (`© Rahardjo Launchpad`, placeholder `Contoh: nama-anda`), Google button cleanly hidden.
+  - Onboarding & Console (`b292b68` -> `81a1d64`): registration lands directly on `#/overview` with `#keyModalBackdrop` hidden (no forced modal; modal opens only when clicking `Buat API key` in `#/ai`), no `#stripStatus` debug bar, live `10.000` top-up renders `sumo.sandbox.pymnt.global` checkout link with simulator controls hidden, `#accountMenu` `"Ikuti tema sistem"` switches cleanly, mobile `390×844` `scrollWidth=375 <= 390`, and desktop split `777×794` (`81a1d64`) stacks `.grid-2` cleanly (`458px` single column) with `endpointRightOverflowsCard=false`.
+- **Zero-regression host check pasca-`81a1d64`:**
   - Co-hosted production applications returned HTTP 200.
 
-## 10. Remote Hardened Pod Runner (`cmd/runnerd` + Cloudflare Tunnel), Google OAuth Live, Phosphor Icons & Opus Audit Remediation (`5046511`)
+## 10. Remote Hardened Pod Runner (`cmd/runnerd` + Cloudflare Tunnel), Google OAuth Live, Phosphor Icons & Opus Audit Remediation (`eba509b`)
 
 Verified locally and live on `https://launchpad.rahardjo.dev` (`2026-12-09` WIB) with zero `/var/run/docker.sock` mounted on the shared Coolify VPS (`LAUNCHPAD_LOCAL_DOCKER=0`, Option B preserved):
 
-- **Local Quality Gate (`5046511`):**
+- **Local Quality Gate (`eba509b`):**
   - `node --check internal/web/assets/app.js` -> PASS (`NODE_OK`)
   - Static hygiene check -> `0` secrets / personal home paths
   - `grep -n 'viewBox="0 0 24 24"' internal/web/index.html` -> only line `35` (Google `G` logo); all other UI icons converted to Phosphor `viewBox="0 0 256 256"` (`fill="currentColor"`)
@@ -247,21 +247,21 @@ Verified locally and live on `https://launchpad.rahardjo.dev` (`2026-12-09` WIB)
   - `HEAD /` -> `HTTP/2 200`, `content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
   - Live HTML SVG inventory (`curl -4 -sS https://launchpad.rahardjo.dev/`): `viewBox="0 0 24 24"` count = `1`, `viewBox="0 0 256 256"` count = `18`
   - `GET /api/auth/google/start` returned HTTP 302 to the dedicated Supabase Google authorization endpoint with PKCE and the Launchpad callback.
-- **Live Real SumoPod Sandbox Webhook + Remote Hardened Docker Pod E2E (`5046511`):**
+- **Live Real SumoPod Sandbox Webhook + Remote Hardened Docker Pod E2E (`eba509b`):**
   1. Registered the owner smoke-test account (HTTP 201) and created a 10,000-credit SumoPod Sandbox top-up (HTTP 201).
   2. SumoPod Managed Payment Sandbox delivered a live Svix webhook event after `Simulate Payment`. The order became `completed`, the ledger recorded `+10000` (`source: "sumopod-webhook"`), and the balance reached `10000`.
   3. `POST /api/projects` using `heartbeat-worker` returned HTTP 201 with `status: "running"`, `runtime: "remote-docker"`, a balance of `9990`, and a security score of `100`.
   4. Inspection on the isolated Docker daemon confirmed the container was running with UID/GID `65534:65534`, a read-only root filesystem, no network, all capabilities dropped, no new privileges, limits of 32 MiB RAM, 0.1 CPU, and 16 PIDs, and an owner label.
   5. `GET /api/projects/{id}/logs` returned HTTP 200 and heartbeat ticks 1–5.
   6. `POST /api/projects/{id}/stop` returned HTTP 200 with `status: "stopped"`. The isolated Docker daemon showed zero remaining demo containers.
-- **Zero-regression host check pasca-`5046511`:**
+- **Zero-regression host check pasca-`eba509b`:**
   - Co-hosted production applications returned HTTP 200.
 
-## 11. UI Polish & Security Advisor Localization (`5f4b847`)
+## 11. UI Polish & Security Advisor Localization (`40947bb`)
 
 Verified locally and live on `https://launchpad.rahardjo.dev` (`2026-12-09T23:33:00+07:00`) after replacing the AI nav Sparkle icon with Phosphor Duotone `Cpu`, trimming `@sha256:...` from Pod template dropdown labels in the UI (`Heartbeat Worker (busybox)` / `Isolated Sleep Pod (busybox)` while keeping the pinned digest in backend), and localizing `ComputeSecurityAdvisor` to 100% Bahasa Indonesia SaaS copy:
 
-- **Local QA (`5f4b847`):**
+- **Local QA (`40947bb`):**
   - `node --check internal/web/assets/app.js` -> PASS
   - Static hygiene: `cpu_icons=2`, `sparkle_icons=0`, `viewBox="0 0 24 24"` = `1` (Google `G` only), `viewBox="0 0 256 256"` = `18` (all Phosphor), zero personal home paths, zero `docker.sock` wording in `internal/runner/runner.go`.
   - `go vet ./...` -> PASS (exit `0`).
@@ -273,11 +273,11 @@ Verified locally and live on `https://launchpad.rahardjo.dev` (`2026-12-09T23:33
   - Restarted local `launchpad-runnerd` + `cloudflared` tunnel: `POST https://runner.rahardjo.dev/v1/healthz` -> `401`.
   - Co-hosted production applications returned HTTP 200.
 
-## 12. SMP-007 production release (`49481ec`)
+## 12. SMP-007 production release (`80cf03c`)
 
 Verified on 10 December 2026 (WIB). Coolify started the redeploy at 00:55:34 and finished in 1 minute 32 seconds. HTTP 503 responses were observed during cutover. Production returned HTTP 200 after rollout. The runtime log showed one production startup and no panics, 5xx entries, or apparent secrets.
 
-`go vet ./...`, `go test -race -count=1 -p 1 ./...` against PostgreSQL on `127.0.0.1:5433`, `node --check` for all asset scripts, `gofmt` on touched Go files, and the inline-style checks passed. With `AbortSignal.prototype.throwIfAborted` removed, login failed on `a3023be` and login, dashboard load, and logout passed on `49481ec`.
+`go vet ./...`, `go test -race -count=1 -p 1 ./...` against PostgreSQL on `127.0.0.1:5433`, `node --check` for all asset scripts, `gofmt` on touched Go files, and the inline-style checks passed. With `AbortSignal.prototype.throwIfAborted` removed, login failed on `5df6b4a` and login, dashboard load, and logout passed on `80cf03c`.
 
 | Live check | Result | Evidence |
 | --- | --- | --- |

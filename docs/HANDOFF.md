@@ -12,7 +12,7 @@ Status produksi terakhir terverifikasi pada 10 Desember 2026 (WIB). [Demo publik
 
 ## Bukti produksi terakhir
 
-- Coolify merilis `49481ec` pada 10 Desember 2026 pukul 00:55 WIB. `GET /healthz` mengembalikan `production`, `db: ok`, `runtime: remote-docker`, `googleAuth: true`, `liveAIUpstream: true`, `sumoPodSandbox: true`, dan `starterCredits: 50`.
+- Coolify merilis `80cf03c` pada 10 Desember 2026 pukul 00:55 WIB. `GET /healthz` mengembalikan `production`, `db: ok`, `runtime: remote-docker`, `googleAuth: true`, `liveAIUpstream: true`, `sumoPodSandbox: true`, dan `starterCredits: 50`.
 - Akun baru mendapat satu hibah 50 kredit. Deploy, pembacaan log, dan penghentian `heartbeat-worker` berhasil. AI Playground menagih 2 kredit, lalu simulasi auto-refund mempertahankan saldo. Pergantian akun dan tampilan 360 px lulus.
 - Order SumoPod Sandbox minimum Rp1.000 berhasil dibuat dan checkout terbuka. Order masih `pending`. Kredit dari webhook dan pengiriman ulang belum terverifikasi untuk rilis ini. Penerimaan webhook Svix pada rilis sebelumnya tercatat pada 9 Desember. [Bukti verifikasi](VERIFICATION.md)
 - Google OAuth berstatus **In production** setelah halaman privasi dan ketentuan ditautkan. Redirect Supabase PKCE S256 terverifikasi. Google menyatakan verifikasi scope tidak diperlukan dan menampilkan pemberitahuan bahwa branding belum ditampilkan kepada pengguna.
